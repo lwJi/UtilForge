@@ -1,0 +1,3 @@
+# Configuration definitions for thorn TestFiniteDiffX
+
+REQUIRES Loop CFormX FiniteDiffX

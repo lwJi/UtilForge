@@ -1,0 +1,10 @@
+Cactus Code Thorn FiniteDiffX
+Author(s)    : Liwei Ji <jiliwei.phys@gmail.com>
+Maintainer(s): Liwei Ji <jiliwei.phys@gmail.com>
+Licence      : MIT
+--------------------------------------------------------------------------
+
+1. Purpose
+
+Provide finite-difference stencils, dissipation operators, derivative loops
+over GF3D5 temporaries, and GF3D5Factory for CarpetX.
