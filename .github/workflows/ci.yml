@@ -2,30 +2,66 @@ name: CI
 
 # Control when the workflow will run
 on:
+  # Pushes to `main`. Pushes to other branches are covered by `pull_request` as
+  # soon as a pull request exists; reacting to both events there would build
+  # every pull request twice.
   push:
-  # `pull_request` is disabled because we already build for all pushes
-  # pull_request:
-  # Allow running this workflow manually from the Actions tab
+    branches:
+      - main
+  # Pull requests, including those from forks. Those never trigger `push` in
+  # this repository, so this is their only source of CI.
+  pull_request:
+  # Allow running this workflow manually from the Actions tab, or with
+  # `gh workflow run ci.yml --ref <branch>`. Only a manual run or a push builds
+  # the full matrix (see `strategy` below).
   workflow_dispatch:
 
-# concurrency:
-#   group: carpetx
-#   cancel-in-progress: false
+# Supersede an in-flight run when a newer commit arrives for the same branch.
+# Note this is *not* the repository-wide serialisation the previous, commented
+# out version of this block described (`group: carpetx`, cancel-in-progress
+# false): the group is per branch, so unrelated branches still build in
+# parallel, and a superseded run is cancelled rather than queued behind others.
+#
+# `head_ref` is the source branch on a `pull_request` and empty otherwise, so a
+# pull request groups by its own branch name and a push groups by its ref.
+# Cancelling is restricted to pull requests: a push to `main` should always
+# finish, because that result is the record of whether the commit built, and
+# there is nothing to supersede it with.
+concurrency:
+  group: ${{github.workflow}}-${{github.head_ref || github.ref}}
+  cancel-in-progress: ${{github.event_name == 'pull_request'}}
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
   # This workflow contains a single job
   download-build-test:
+    # Pull requests build four configurations: the one that runs the testsuite,
+    # a cpu debug build to compile the code behind CCTK_DEBUG, one CUDA build to
+    # catch nvcc-only errors, and the ROCm build to catch hipcc-only errors.
+    # Pushes, which happen only to `main`, and manual runs build all five. A
+    # push to `main` thus saves a ccache entry for every configuration, which
+    # every run may read.
+    #
+    # The full list has no rocm debug (uses too much memory?), and no real32
+    # configurations, for which there are no option lists.
+    #
+    # The block scalar folds into one line, so the value is a single `${{ }}`
+    # expression and evaluates to an array rather than a string.
     strategy:
-      fail-fast: false
       matrix:
-        accelerator: [cpu, cuda, rocm]
-        real-precision: [real64]
-        mode: [debug, optimize]
-        exclude:
-          - {accelerator: rocm, real-precision: real32}
-          - {accelerator: rocm, mode: debug} # uses too much memory?
-          - {real-precision: real32, mode: optimize}
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[
+          {"accelerator": "cpu", "real-precision": "real64", "mode": "debug"},
+          {"accelerator": "cpu", "real-precision": "real64", "mode": "optimize"},
+          {"accelerator": "cuda", "real-precision": "real64", "mode": "debug"},
+          {"accelerator": "rocm", "real-precision": "real64", "mode": "optimize"}
+          ]' || '[
+          {"accelerator": "cpu", "real-precision": "real64", "mode": "debug"},
+          {"accelerator": "cpu", "real-precision": "real64", "mode": "optimize"},
+          {"accelerator": "cuda", "real-precision": "real64", "mode": "debug"},
+          {"accelerator": "cuda", "real-precision": "real64", "mode": "optimize"},
+          {"accelerator": "rocm", "real-precision": "real64", "mode": "optimize"}
+          ]') }}
     env:
       ACCELERATOR: ${{matrix.accelerator}}
       REAL_PRECISION: ${{matrix.real-precision}}
@@ -33,7 +69,7 @@ jobs:
 
     # The type of runner that the job will run on
     runs-on: ubuntu-latest
-    container: einsteintoolkit/carpetx:${{matrix.accelerator}}-${{matrix.real-precision}}
+    container: lwji/carpetx:${{matrix.accelerator}}-${{matrix.real-precision}}
 
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
@@ -43,11 +79,51 @@ jobs:
       - name: Log the triggering commit
         run: echo ${{github.event.client_payload.trigger}}
 
+      # The option lists call the C and C++ compilers through ccache, which keeps
+      # compiled objects in $GITHUB_WORKSPACE/.ccache. That directory is restored
+      # here and saved after the build under a new key per run. The restore takes
+      # the newest entry saved by the same configuration on this branch, or else
+      # on `main`, the default branch, which every run may read.
+      - name: Restore ccache
+        id: restore-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{matrix.accelerator}}-${{matrix.real-precision}}-${{matrix.mode}}-${{github.run_id}}-${{github.run_attempt}}
+          restore-keys: ccache-${{matrix.accelerator}}-${{matrix.real-precision}}-${{matrix.mode}}-
+
+      # The images do not ship ccache
+      - name: Set up ccache
+        run: |
+          command -v ccache >/dev/null || {
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ccache
+          }
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          ccache --version | head -n 1
+          ccache --zero-stats
+
       - name: Download Cactus
         run: /bin/bash $GITHUB_WORKSPACE/scripts/download.sh
 
       - name: Build Cactus
         run: /bin/bash $GITHUB_WORKSPACE/scripts/build.sh
+
+      # Also after a failed build, so that the next run starts from what did
+      # compile, and before the tests, so that a run cancelled during them still
+      # keeps its objects
+      - name: Show ccache statistics
+        if: ${{!cancelled()}}
+        run: ccache --show-stats --verbose
+
+      - name: Save ccache
+        if: ${{!cancelled()}}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{steps.restore-ccache.outputs.cache-primary-key}}
 
       - name: Test Cactus
         # We cannot run on accelerators. Single precision output is not accurate enough. Debug builds run too slowly.
