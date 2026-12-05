@@ -1,0 +1,10 @@
+Cactus Code Thorn CFormX
+Author(s)    : Liwei Ji <jiliwei.phys@gmail.com>
+Maintainer(s): Liwei Ji <jiliwei.phys@gmail.com>
+Licence      : MIT
+--------------------------------------------------------------------------
+
+1. Purpose
+
+Provide the functions that Mathematica's CForm prints under their own names
+(Power, Sqrt, Max), so that generated code can call them.

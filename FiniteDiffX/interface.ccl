@@ -1,0 +1,11 @@
+# Interface definition for thorn FiniteDiffX
+
+IMPLEMENTS: FiniteDiffX
+
+USES INCLUDE HEADER: loop_device.hxx
+USES INCLUDE HEADER: cformx.hxx
+
+INCLUDES HEADER: finitediffx_gf3d5factory.hxx IN finitediffx_gf3d5factory.hxx
+INCLUDES HEADER: finitediffx_derivsGF3D5.hxx  IN finitediffx_derivsGF3D5.hxx
+INCLUDES HEADER: finitediffx_derivsinline.hxx IN finitediffx_derivsinline.hxx
+INCLUDES HEADER: finitediffx_dissinline.hxx   IN finitediffx_dissinline.hxx

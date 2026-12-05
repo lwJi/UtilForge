@@ -1,0 +1,7 @@
+# Configuration definition for thorn FiniteDiffX
+
+REQUIRES Loop CFormX
+
+PROVIDES FiniteDiffX
+{
+}

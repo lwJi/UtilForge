@@ -1,0 +1,7 @@
+# Interface definition for thorn CFormX
+
+IMPLEMENTS: CFormX
+
+USES INCLUDE HEADER: loop_device.hxx
+
+INCLUDES HEADER: cformx.hxx IN cformx.hxx
