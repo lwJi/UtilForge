@@ -1,0 +1,9 @@
+.tasks
+
+*.pyc
+.vscode
+tags
+
+# Per-run timings ADIOS2 (BP5) and CarpetX (out_performance) write beside test output
+profiling.json
+performance.yaml
