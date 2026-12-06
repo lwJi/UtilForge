@@ -26,6 +26,7 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   "#include <cmath>",
   "",
   "#include \"finitediffx_derivsinline.hxx\"",
+  "#include \"finitediffx_gf3d5factory.hxx\"",
   "",
   "namespace FiniteDiffX {",
   "using namespace Loop;",
@@ -107,6 +108,18 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   (* Second-order Finite Difference Scheme *)
   (*****************************************)
 
+  "// The mixed second derivatives are first derivatives of stored first",
+  "// derivatives,",
+  "//",
+  "//   d_xy = D_x(d_y f),  d_xz = D_x(d_z f),  d_yz = D_y(d_z f),",
+  "//",
+  "// with D the first-derivative stencil of the order. The stencil of a mixed",
+  "// derivative in finitediffx_derivsinline.hxx is the product of two such",
+  "// stencils, so this reads the same field points and differs from it by",
+  "// roundoff. A call launches two kernels: the first stores d_y and d_z on",
+  "// the tile interior grown by deriv_order / 2 points in x and y, the second",
+  "// stores the other seven derivatives on the tile interior. layout5 must",
+  "// contain the grown box, as the one from get_GF3D5layout does.",
   "template <int CI, int CJ, int CK, typename T>",
   "CCTK_ATTRIBUTE_NOINLINE void",
   "calc_derivs2nd(const GridDescBaseDevice &grid,",
@@ -117,30 +130,90 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   "               const T *gf_,",
   "               const array<T, 3> &invDxyz,",
   "               const int deriv_order) {",
+
+  (* Host set-up, shared by the four orders *)
+
+  "  // Half the width of the stencils",
+  "  const int g = deriv_order / 2;",
+  "",
+  "  // The tile interior: the box of the second kernel, and what the first",
+  "  // kernel tests its position against",
+  "  vect<int, dim> bnd_min, bnd_max;",
+  "  grid.boundary_box<CI, CJ, CK>(grid.nghostzones, bnd_min, bnd_max);",
+  "  vect<int, dim> imin, imax;",
+  "  grid.box_int<CI, CJ, CK>(grid.nghostzones, imin, imax);",
+  "  if (any(imax <= imin))",
+  "    return;",
+  "  // Plain copies for the kernel to capture, as the device loop makes of its",
+  "  // own bounds (loop_device.hxx)",
+  "  const int i0 = imin[0], i1 = imax[0];",
+  "  const int j0 = imin[1], j1 = imax[1];",
+  "",
+  "  // The box of the first kernel",
+  "  vect<int, dim> gmin, gmax;",
+  "  box_int_grown_xy<CI, CJ, CK>(grid, g, g, gmin, gmax);",
+  "",
+  "  // The first kernel writes outside the tile interior, and linear() checks",
+  "  // its indices under CCTK_DEBUG only",
+  "  if (any(layout5.imin > gmin) || any(layout5.imax < gmax))",
+  "    CCTK_VERROR(\"calc_derivs2nd: the layout of the temporaries does not \"",
+  "                \"contain the tile interior grown by %d points in x and y. \"",
+  "                \"Build it with get_GF3D5layout, and run with at least %d \"",
+  "                \"ghost zones\",",
+  "                g, g);",
+  "",
+  "  // The stencils take a GF3D2layout. This one describes the temporaries, so",
+  "  // that a stencil can be applied to a stored derivative",
+  "  const GF3D2layout layout5v(layout5.imin, layout5.imax, layout5.ash);",
+  "  if (layout5v.dj != layout5.dj || layout5v.dk != layout5.dk ||",
+  "      layout5v.off != layout5.off)",
+  "    CCTK_ERROR(\"calc_derivs2nd: GF3D2layout and GF3D5layout index \"",
+  "               \"differently\");",
+  "",
   "  switch (deriv_order) {",
   Table[
     {
       "  case " <> ToString[aOrd] <> ": {",
+
+      (* First kernel: the two inner derivatives, on the grown box *)
+
+      "    // d_y and d_z, on the points where the second kernel reads them",
+      "    grid.loop_box_device<CI, CJ, CK>(",
+      "      bnd_min, bnd_max, gmin, gmax,",
+      "      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {",
+      "        const bool xin = p.i >= i0 && p.i < i1;",
+      "        const bool yin = p.j >= j0 && p.j < j1;",
+      "        // A corner: nothing reads it",
+      "        if (!xin && !yin)",
+      "          return;",
+      "        const int ijk5 = layout5.linear(p.i, p.j, p.k);",
+      "        dgf[2].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
+                                             <> "<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+      "        // d_y is read along x only",
+      "        if (yin)",
+      "          dgf[1].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
+                                               <> "<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+      "      });",
+
+      (* Second kernel: the rest, on the interior *)
+
+      "    // The rest: d_xy = D_x(d_y), d_xz = D_x(d_z), d_yz = D_y(d_z)",
       "    grid.loop_int_device<CI, CJ, CK>(",
       "      grid.nghostzones,",
       "      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {",
       "        const int ijk5 = layout5.linear(p.i, p.j, p.k);",
       "        dgf[0].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
                                              <> "<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-      "        dgf[1].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
-                                             <> "<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-      "        dgf[2].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
-                                             <> "<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
       "        ddgf[0].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-      "        ddgf[1].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
-                                              <> "<1, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-      "        ddgf[2].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
-                                              <> "<1, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+      "        ddgf[1].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
+                                              <> "<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);",
+      "        ddgf[2].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
+                                              <> "<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
       "        ddgf[3].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-      "        ddgf[4].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
-                                              <> "<2, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+      "        ddgf[4].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
+                                              <> "<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
       "        ddgf[5].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
       "      });",
