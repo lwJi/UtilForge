@@ -7,6 +7,7 @@
 #include <cctk_Parameters.h>
 
 #include <finitediffx_derivsGF3D5.hxx>
+#include <finitediffx_derivsinline.hxx>
 #include <finitediffx_dissinline.hxx>
 #include <cformx.hxx>
 #include <finitediffx_gf3d5factory.hxx>
@@ -129,13 +130,14 @@ extern "C" void TestFiniteDiffX_Sync(CCTK_ARGUMENTS) {
   // do nothing
 }
 
-extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
+// The live route: one kernel takes the derivatives where it uses them, and
+// holds the stencils of the one order ORD. It is a named function template,
+// as calc_derivs1st is (finitediffx_derivsGF3D5.hxx), and not a generic
+// lambda: nvcc does not allow an extended lambda inside a generic lambda
+// (CUDA Programming Guide, C++ language support, restrictions on extended
+// lambdas).
+template <int ORD> void derivs_live(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
-  DECLARE_CCTK_PARAMETERS;
-
-  for (int d = 0; d < 3; ++d)
-    if (cctk_nghostzones[d] < deriv_order / 2)
-      CCTK_VERROR("Need at least %d ghost zones", deriv_order / 2);
 
   const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
                                     1. / CCTK_DELTA_SPACE(1),
@@ -145,43 +147,102 @@ extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
 
   const CCTK_REAL *gf_chi = chi;
 
-  /* Define temp tail vars */
-  constexpr int nvars = 9;
-  int ivar = 0;
-  const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
-  GF3D5Factory<CCTK_REAL> fct(layout5, nvars, ivar);
-  const auto tl_dchi = fct.make_vec_gf();
-  const auto tl_ddchi = fct.make_smat_gf();
-  if (ivar != nvars)
-    CCTK_VERROR("Wrong number of temporary variables: nvars=%d ivar=%d", nvars,
-                ivar);
-  ivar = -1;
-
   const GridDescBaseDevice grid(cctkGH);
-
-  // Define derivs lambdas
-  const auto calcderivs2nd = [&](const auto &dgf, const auto &ddgf,
-                                 const auto &gf_) {
-    calc_derivs2nd<0, 0, 0>(grid, layout5, dgf, ddgf, layout2, gf_, invDxyz,
-                            deriv_order);
-  };
-
-  calcderivs2nd(tl_dchi, tl_ddchi, gf_chi);
 
   grid.loop_int_device<0, 0, 0>(
       grid.nghostzones, [=] ARITH_DEVICE(const PointDesc &p) ARITH_INLINE {
         const int ijk = layout2.linear(p.i, p.j, p.k);
-        const int ijk5 = layout5.linear(p.i, p.j, p.k);
-        dxchi[ijk] = tl_dchi[0].ptr[ijk5];
-        dychi[ijk] = tl_dchi[1].ptr[ijk5];
-        dzchi[ijk] = tl_dchi[2].ptr[ijk5];
-        dxxchi[ijk] = tl_ddchi[0].ptr[ijk5];
-        dxychi[ijk] = tl_ddchi[1].ptr[ijk5];
-        dxzchi[ijk] = tl_ddchi[2].ptr[ijk5];
-        dyychi[ijk] = tl_ddchi[3].ptr[ijk5];
-        dyzchi[ijk] = tl_ddchi[4].ptr[ijk5];
-        dzzchi[ijk] = tl_ddchi[5].ptr[ijk5];
+        dxchi[ijk] = fd_1st<ORD, 1>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dychi[ijk] = fd_1st<ORD, 2>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dzchi[ijk] = fd_1st<ORD, 3>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dxxchi[ijk] =
+            fd_2nd<ORD, 1, 1>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dxychi[ijk] =
+            fd_2nd<ORD, 1, 2>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dxzchi[ijk] =
+            fd_2nd<ORD, 1, 3>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dyychi[ijk] =
+            fd_2nd<ORD, 2, 2>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dyzchi[ijk] =
+            fd_2nd<ORD, 2, 3>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
+        dzzchi[ijk] =
+            fd_2nd<ORD, 3, 3>(layout2, gf_chi, p.i, p.j, p.k, invDxyz);
       });
+}
+
+extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
+  DECLARE_CCTK_PARAMETERS;
+
+  for (int d = 0; d < 3; ++d)
+    if (cctk_nghostzones[d] < deriv_order / 2)
+      CCTK_VERROR("Need at least %d ghost zones", deriv_order / 2);
+
+  if (calc_derivs_live) {
+    // The order is chosen here, on the host, once per call
+    switch (deriv_order) {
+    case 2:
+      derivs_live<2>(CCTK_PASS_CTOC);
+      break;
+    case 4:
+      derivs_live<4>(CCTK_PASS_CTOC);
+      break;
+    case 6:
+      derivs_live<6>(CCTK_PASS_CTOC);
+      break;
+    case 8:
+      derivs_live<8>(CCTK_PASS_CTOC);
+      break;
+    default:
+      CCTK_VERROR("Unsupported deriv_order %d", int(deriv_order));
+    }
+  } else {
+    const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
+                                      1. / CCTK_DELTA_SPACE(1),
+                                      1. / CCTK_DELTA_SPACE(2)};
+
+    const GF3D2layout layout2(cctkGH, {0, 0, 0});
+
+    const CCTK_REAL *gf_chi = chi;
+
+    /* Define temp tail vars */
+    constexpr int nvars = 9;
+    int ivar = 0;
+    const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
+    GF3D5Factory<CCTK_REAL> fct(layout5, nvars, ivar);
+    const auto tl_dchi = fct.make_vec_gf();
+    const auto tl_ddchi = fct.make_smat_gf();
+    if (ivar != nvars)
+      CCTK_VERROR("Wrong number of temporary variables: nvars=%d ivar=%d",
+                  nvars, ivar);
+    ivar = -1;
+
+    const GridDescBaseDevice grid(cctkGH);
+
+    // Define derivs lambdas
+    const auto calcderivs2nd = [&](const auto &dgf, const auto &ddgf,
+                                   const auto &gf_) {
+      calc_derivs2nd<0, 0, 0>(grid, layout5, dgf, ddgf, layout2, gf_, invDxyz,
+                              deriv_order);
+    };
+
+    calcderivs2nd(tl_dchi, tl_ddchi, gf_chi);
+
+    grid.loop_int_device<0, 0, 0>(
+        grid.nghostzones, [=] ARITH_DEVICE(const PointDesc &p) ARITH_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          dxchi[ijk] = tl_dchi[0].ptr[ijk5];
+          dychi[ijk] = tl_dchi[1].ptr[ijk5];
+          dzchi[ijk] = tl_dchi[2].ptr[ijk5];
+          dxxchi[ijk] = tl_ddchi[0].ptr[ijk5];
+          dxychi[ijk] = tl_ddchi[1].ptr[ijk5];
+          dxzchi[ijk] = tl_ddchi[2].ptr[ijk5];
+          dyychi[ijk] = tl_ddchi[3].ptr[ijk5];
+          dyzchi[ijk] = tl_ddchi[4].ptr[ijk5];
+          dzzchi[ijk] = tl_ddchi[5].ptr[ijk5];
+        });
+  }
 }
 
 extern "C" void TestFiniteDiffX_CalcDiss(CCTK_ARGUMENTS) {
