@@ -270,6 +270,38 @@ fd_2_o8(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::
   }
 }
 
+template <int ORD, int DI, typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_1st(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+  static_assert(ORD == 2 || ORD == 4 || ORD == 6 || ORD == 8,
+                "unsupported finite-difference order");
+  if constexpr (ORD == 2) {
+    return fd_1_o2<DI>(layout, gf, i, j, k, invDx);
+  } else if constexpr (ORD == 4) {
+    return fd_1_o4<DI>(layout, gf, i, j, k, invDx);
+  } else if constexpr (ORD == 6) {
+    return fd_1_o6<DI>(layout, gf, i, j, k, invDx);
+  } else {
+    return fd_1_o8<DI>(layout, gf, i, j, k, invDx);
+  }
+}
+
+template <int ORD, int DI, int DJ, typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_2nd(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+  static_assert(ORD == 2 || ORD == 4 || ORD == 6 || ORD == 8,
+                "unsupported finite-difference order");
+  if constexpr (ORD == 2) {
+    return fd_2_o2<DI, DJ>(layout, gf, i, j, k, invDx);
+  } else if constexpr (ORD == 4) {
+    return fd_2_o4<DI, DJ>(layout, gf, i, j, k, invDx);
+  } else if constexpr (ORD == 6) {
+    return fd_2_o6<DI, DJ>(layout, gf, i, j, k, invDx);
+  } else {
+    return fd_2_o8<DI, DJ>(layout, gf, i, j, k, invDx);
+  }
+}
+
 template <int DI, typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
 diss_4_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {

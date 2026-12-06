@@ -13,6 +13,10 @@ CCTK_INT deriv_order "Order of spatial finite differencing" STEERABLE=never
   8 :: "Eighth order finite difference"
 } 4
 
+BOOLEAN calc_derivs_live "Calculate FD derivatives on the fly instead of storing to temporary variables"
+{
+} no
+
 CCTK_REAL kxx "par for polynomial"
 {
   *:* :: ""
