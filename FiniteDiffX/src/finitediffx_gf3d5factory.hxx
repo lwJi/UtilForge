@@ -95,14 +95,25 @@ private:
   }
 };
 
-// Get GF3D5layout
+// The tile interior, grown by nx points in x and ny in y, and not in z
+template <int CI, int CJ, int CK>
+inline void box_int_grown_xy(const Loop::GridDescBase &grid, int nx, int ny,
+                             Arith::vect<int, Loop::dim> &imin,
+                             Arith::vect<int, Loop::dim> &imax) {
+  grid.box_int<CI, CJ, CK>(grid.nghostzones, imin, imax);
+  imin[0] -= nx;
+  imax[0] += nx;
+  imin[1] -= ny;
+  imax[1] += ny;
+}
+
+// Get GF3D5layout: the tile interior, grown by the ghost width in x and y
 template <int CI, int CJ, int CK>
 inline Loop::GF3D5layout get_GF3D5layout(const cGH *restrict const cctkGH) {
   Arith::vect<int, Loop::dim> imin, imax;
-  Loop::GridDescBase(cctkGH).box_int<CI, CJ, CK>({cctkGH->cctk_nghostzones[0],
-                                                  cctkGH->cctk_nghostzones[1],
-                                                  cctkGH->cctk_nghostzones[2]},
-                                                 imin, imax);
+  box_int_grown_xy<CI, CJ, CK>(Loop::GridDescBase(cctkGH),
+                               cctkGH->cctk_nghostzones[0],
+                               cctkGH->cctk_nghostzones[1], imin, imax);
   return Loop::GF3D5layout(imin, imax);
 }
 
