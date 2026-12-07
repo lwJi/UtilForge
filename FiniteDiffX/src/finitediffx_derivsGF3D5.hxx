@@ -70,9 +70,9 @@ calc_derivs1st(const GridDescBaseDevice &grid,
       });
     break;
   }
-default:
-  assert(0);
-}
+  default:
+    CCTK_VERROR("calc_derivs1st: unsupported deriv_order %d", deriv_order);
+  }
 }
 
 template <int CI, int CJ, int CK, typename T>
@@ -126,8 +126,21 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
                const T *gf_,
                const array<T, 3> &invDxyz,
                const int deriv_order) {
+  // The checks below take the stencil width from deriv_order, so it is
+  // checked first
+  if (deriv_order != 2 && deriv_order != 4 && deriv_order != 6 &&
+      deriv_order != 8)
+    CCTK_VERROR("calc_derivs2nd: unsupported deriv_order %d", deriv_order);
+
   // Half the width of the stencils
   const int g = deriv_order / 2;
+
+  // Both kernels read the grid function g points away in each direction
+  if (any(grid.nghostzones < g))
+    CCTK_VERROR("calc_derivs2nd: deriv_order %d needs at least %d ghost "
+                "zones in each direction, and there are (%d, %d, %d)",
+                deriv_order, g, grid.nghostzones[0], grid.nghostzones[1],
+                grid.nghostzones[2]);
 
   // The tile interior: the box of the second kernel, and what the first
   // kernel tests its position against
@@ -147,13 +160,14 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
   box_int_grown_xy<CI, CJ, CK>(grid, g, g, gmin, gmax);
 
   // The first kernel writes outside the tile interior, and linear() checks
-  // its indices under CCTK_DEBUG only
+  // its indices under CCTK_DEBUG only. With enough ghost zones the layout
+  // from get_GF3D5layout contains the box, so this is a layout built by
+  // other means
   if (any(layout5.imin > gmin) || any(layout5.imax < gmax))
     CCTK_VERROR("calc_derivs2nd: the layout of the temporaries does not "
                 "contain the tile interior grown by %d points in x and y. "
-                "Build it with get_GF3D5layout, and run with at least %d "
-                "ghost zones",
-                g, g);
+                "Build it with get_GF3D5layout",
+                g);
 
   switch (deriv_order) {
   case 2: {
@@ -280,9 +294,9 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
       });
     break;
   }
-default:
-  assert(0);
-}
+  default:
+    CCTK_VERROR("calc_derivs2nd: unsupported deriv_order %d", deriv_order);
+  }
 }
 
 template <int CI, int CJ, int CK, typename T>
