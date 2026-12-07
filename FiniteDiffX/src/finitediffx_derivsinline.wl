@@ -181,12 +181,18 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
   (* First-order Finite Difference Scheme *)
   (****************************************)
 
+  (**
+   * The layout is a template argument, so that the stencil applies to a grid
+   * function through its GF3D2layout and to a stored derivative through the
+   * GF3D5layout of the temporaries (finitediffx_derivsGF3D5.hxx).
+   *)
+
   Table[
     {
-      "template <int DI, typename T>",
+      "template <int DI, typename T, typename Layout>",
       "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
       "fd_1_o" <> ToString[aOrd]
-               <> "(const GF3D2layout &layout, const T *gf, "
+               <> "(const Layout &layout, const T *gf, "
                <> "int i, int j, int k, const std::array<T, 3> &invDx) {",
       Indexes3D[aOrd, 1, "DI"],
       "  return",

@@ -162,14 +162,6 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   "                \"ghost zones\",",
   "                g, g);",
   "",
-  "  // The stencils take a GF3D2layout. This one describes the temporaries, so",
-  "  // that a stencil can be applied to a stored derivative",
-  "  const GF3D2layout layout5v(layout5.imin, layout5.imax, layout5.ash);",
-  "  if (layout5v.dj != layout5.dj || layout5v.dk != layout5.dk ||",
-  "      layout5v.off != layout5.off)",
-  "    CCTK_ERROR(\"calc_derivs2nd: GF3D2layout and GF3D5layout index \"",
-  "               \"differently\");",
-  "",
   "  switch (deriv_order) {",
   Table[
     {
@@ -207,13 +199,13 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
       "        ddgf[0].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
       "        ddgf[1].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
-                                              <> "<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);",
+                                              <> "<1>(layout5, dgf[1].ptr, p.i, p.j, p.k, invDxyz);",
       "        ddgf[2].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
-                                              <> "<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
+                                              <> "<1>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
       "        ddgf[3].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
       "        ddgf[4].ptr[ijk5] = fd_1_o" <> ToString[aOrd]
-                                              <> "<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
+                                              <> "<2>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);",
       "        ddgf[5].ptr[ijk5] = fd_2_o" <> ToString[aOrd]
                                               <> "<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
       "      });",

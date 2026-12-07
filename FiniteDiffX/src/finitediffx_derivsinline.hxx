@@ -14,9 +14,9 @@
 namespace FiniteDiffX {
 using namespace Loop;
 
-template <int DI, typename T>
+template <int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
-fd_1_o2(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+fd_1_o2(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
   constexpr int D = DI - 1;
   const int m1 = layout.linear(i + (D == 0 ? -1 : 0), j + (D == 1 ? -1 : 0), k + (D == 2 ? -1 : 0));
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
@@ -24,9 +24,9 @@ fd_1_o2(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::
     (invDx[D]*(-gf[m1] + gf[p1]))/2.;
 }
 
-template <int DI, typename T>
+template <int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
-fd_1_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+fd_1_o4(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
   constexpr int D = DI - 1;
   const int m2 = layout.linear(i + (D == 0 ? -2 : 0), j + (D == 1 ? -2 : 0), k + (D == 2 ? -2 : 0));
   const int m1 = layout.linear(i + (D == 0 ? -1 : 0), j + (D == 1 ? -1 : 0), k + (D == 2 ? -1 : 0));
@@ -36,9 +36,9 @@ fd_1_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::
     (invDx[D]*(-8*gf[m1] + gf[m2] + 8*gf[p1] - gf[p2]))/12.;
 }
 
-template <int DI, typename T>
+template <int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
-fd_1_o6(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+fd_1_o6(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
   constexpr int D = DI - 1;
   const int m3 = layout.linear(i + (D == 0 ? -3 : 0), j + (D == 1 ? -3 : 0), k + (D == 2 ? -3 : 0));
   const int m2 = layout.linear(i + (D == 0 ? -2 : 0), j + (D == 1 ? -2 : 0), k + (D == 2 ? -2 : 0));
@@ -50,9 +50,9 @@ fd_1_o6(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::
     (invDx[D]*(-45*gf[m1] + 9*gf[m2] - gf[m3] + 45*gf[p1] - 9*gf[p2] + gf[p3]))/60.;
 }
 
-template <int DI, typename T>
+template <int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
-fd_1_o8(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+fd_1_o8(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
   constexpr int D = DI - 1;
   const int m4 = layout.linear(i + (D == 0 ? -4 : 0), j + (D == 1 ? -4 : 0), k + (D == 2 ? -4 : 0));
   const int m3 = layout.linear(i + (D == 0 ? -3 : 0), j + (D == 1 ? -3 : 0), k + (D == 2 ? -3 : 0));

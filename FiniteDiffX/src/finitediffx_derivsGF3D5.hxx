@@ -155,14 +155,6 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
                 "ghost zones",
                 g, g);
 
-  // The stencils take a GF3D2layout. This one describes the temporaries, so
-  // that a stencil can be applied to a stored derivative
-  const GF3D2layout layout5v(layout5.imin, layout5.imax, layout5.ash);
-  if (layout5v.dj != layout5.dj || layout5v.dk != layout5.dk ||
-      layout5v.off != layout5.off)
-    CCTK_ERROR("calc_derivs2nd: GF3D2layout and GF3D5layout index "
-               "differently");
-
   switch (deriv_order) {
   case 2: {
     // d_y and d_z, on the points where the second kernel reads them
@@ -187,10 +179,10 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
         const int ijk5 = layout5.linear(p.i, p.j, p.k);
         dgf[0].ptr[ijk5] = fd_1_o2<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
         ddgf[0].ptr[ijk5] = fd_2_o2<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[1].ptr[ijk5] = fd_1_o2<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
-        ddgf[2].ptr[ijk5] = fd_1_o2<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[1].ptr[ijk5] = fd_1_o2<1>(layout5, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[2].ptr[ijk5] = fd_1_o2<1>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[3].ptr[ijk5] = fd_2_o2<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[4].ptr[ijk5] = fd_1_o2<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[4].ptr[ijk5] = fd_1_o2<2>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[5].ptr[ijk5] = fd_2_o2<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
       });
     break;
@@ -218,10 +210,10 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
         const int ijk5 = layout5.linear(p.i, p.j, p.k);
         dgf[0].ptr[ijk5] = fd_1_o4<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
         ddgf[0].ptr[ijk5] = fd_2_o4<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[1].ptr[ijk5] = fd_1_o4<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
-        ddgf[2].ptr[ijk5] = fd_1_o4<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[1].ptr[ijk5] = fd_1_o4<1>(layout5, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[2].ptr[ijk5] = fd_1_o4<1>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[3].ptr[ijk5] = fd_2_o4<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[4].ptr[ijk5] = fd_1_o4<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[4].ptr[ijk5] = fd_1_o4<2>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[5].ptr[ijk5] = fd_2_o4<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
       });
     break;
@@ -249,10 +241,10 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
         const int ijk5 = layout5.linear(p.i, p.j, p.k);
         dgf[0].ptr[ijk5] = fd_1_o6<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
         ddgf[0].ptr[ijk5] = fd_2_o6<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[1].ptr[ijk5] = fd_1_o6<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
-        ddgf[2].ptr[ijk5] = fd_1_o6<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[1].ptr[ijk5] = fd_1_o6<1>(layout5, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[2].ptr[ijk5] = fd_1_o6<1>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[3].ptr[ijk5] = fd_2_o6<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[4].ptr[ijk5] = fd_1_o6<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[4].ptr[ijk5] = fd_1_o6<2>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[5].ptr[ijk5] = fd_2_o6<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
       });
     break;
@@ -280,10 +272,10 @@ calc_derivs2nd(const GridDescBaseDevice &grid,
         const int ijk5 = layout5.linear(p.i, p.j, p.k);
         dgf[0].ptr[ijk5] = fd_1_o8<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
         ddgf[0].ptr[ijk5] = fd_2_o8<1, 1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[1].ptr[ijk5] = fd_1_o8<1>(layout5v, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
-        ddgf[2].ptr[ijk5] = fd_1_o8<1>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[1].ptr[ijk5] = fd_1_o8<1>(layout5, dgf[1].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[2].ptr[ijk5] = fd_1_o8<1>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[3].ptr[ijk5] = fd_2_o8<2, 2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
-        ddgf[4].ptr[ijk5] = fd_1_o8<2>(layout5v, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
+        ddgf[4].ptr[ijk5] = fd_1_o8<2>(layout5, dgf[2].ptr, p.i, p.j, p.k, invDxyz);
         ddgf[5].ptr[ijk5] = fd_2_o8<3, 3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
       });
     break;
