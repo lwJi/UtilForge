@@ -12,25 +12,30 @@
 #include "finitediffx_derivsinline.hxx"
 #include "finitediffx_gf3d5factory.hxx"
 
-// The derivatives of a kernel that takes second derivatives of some of its
-// fields, with the mixed ones taken from stored arrays.
+// The derivatives of a kernel, taken where the kernel uses them, in two ways
+// that differ in the mixed second derivatives only.
 //
 // Of the nine first and second derivatives of a field, a thread can take six
 // where it uses them: each is a stencil along one line through its point.
-// The three mixed ones are first derivatives of a first derivative,
+// The three mixed ones are taken either from the grid function, with the
+// product of two such stencils, or from stored arrays, as first derivatives
+// of a first derivative,
 //
 //   d_xy = D_x(d_y f),  d_xz = D_x(d_z f),  d_yz = D_y(d_z f),
 //
-// with D the first-derivative stencil of the order, so they read d_y and d_z
-// at the neighbours of the point. Those two are what is stored, for each
+// with D the first-derivative stencil of the order. These read d_y and d_z
+// at the neighbours of the point, so those two are what is stored, for each
 // field a kernel takes a mixed derivative of.
 //
 //   StoredFields    allocates the two arrays of each field of a list, fills
 //                   them with one kernel, and hands the fields out
 //   StoredField     a grid function with its two arrays
-//   StoredStencils  what a derivative needs besides the field
+//   StoredStencils  what a derivative needs besides the field when the mixed
+//                   derivatives are taken from stored arrays
+//   LiveStencils    what it needs when nothing is stored
 //   Deriv1, Deriv2  a derivative of a field, taken where it is used; how it
-//                   is taken is chosen by the type of the field
+//                   is taken is chosen by the stencils and by the type of the
+//                   field
 //
 // A caller states its list once, where it makes the storage. With a grid
 // function gf_u and an array gf_v of three, both vertex centred:
@@ -266,9 +271,9 @@ StoredFields(const Loop::GF3D5layout &, const Group &, const Groups &...)
     -> StoredFields<typename detail::StoredGroup<Group>::value_type, Group,
                     Groups...>;
 
-// What a derivative on the stored path needs besides the field: the layout
-// of the grid functions, the layout of the stored arrays, and the inverse
-// grid spacings
+// What a derivative needs besides the field when the mixed derivatives are
+// taken from stored arrays: the layout of the grid functions, the layout of
+// the stored arrays, and the inverse grid spacings
 template <typename T> struct StoredStencils {
   typedef T value_type;
   Loop::GF3D2layout layout2;
@@ -276,17 +281,42 @@ template <typename T> struct StoredStencils {
   std::array<T, 3> invDx;
 };
 
+// What a derivative needs besides the field when nothing is stored: the
+// layout of the grid functions and the inverse grid spacings
+template <typename T> struct LiveStencils {
+  typedef T value_type;
+  Loop::GF3D2layout layout2;
+  std::array<T, 3> invDx;
+};
+
+namespace detail {
+
+// Whether S, const or not, is the type Stencils
+template <typename S, typename Stencils>
+inline constexpr bool is_stencils =
+    std::is_same_v<std::remove_cv_t<S>, Stencils>;
+
+} // namespace detail
+
 // A derivative of a field at the point (i, j, k), of the order ORD, with the
 // stencils S. The directions DI and DJ count from 1. What a derivative reads
-// is chosen by the type of the field:
+// is chosen by the stencils and by the type of the field.
 //
-//                         StoredField                    const T *
+//   With StoredStencils   StoredField                    const T *
 //   Deriv1                a line on the grid function    the same
 //   Deriv2, DI == DJ      a line on the grid function    does not compile
 //   Deriv2, DI < DJ       a line on d_y or d_z           does not compile
 //
-// So a kernel that takes a second derivative of a field that is not in the
-// list of its StoredFields fails to build.
+//   With LiveStencils     StoredField                    const T *
+//   Deriv1                a line on the grid function    the same
+//   Deriv2, DI == DJ      does not compile               a line on the grid
+//                                                        function
+//   Deriv2, DI < DJ       does not compile               the product of two
+//                                                        lines on the grid
+//                                                        function
+//
+// So a kernel on stored arrays that takes a second derivative of a field
+// that is not in the list of its StoredFields fails to build.
 
 template <int ORD, int DI, typename S> struct Deriv1 {
   typedef typename S::value_type T;
@@ -310,6 +340,10 @@ template <int ORD, int DI, int DJ, typename S> struct Deriv2 {
   typedef typename S::value_type T;
   S s;
 
+  // Only with StoredStencils
+  template <
+      typename S1 = S,
+      std::enable_if_t<detail::is_stencils<S1, StoredStencils<T>>, int> = 0>
   CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE T
   operator()(const StoredField<T> &f, int i, int j, int k) const {
     if constexpr (DI == DJ)
@@ -320,6 +354,15 @@ template <int ORD, int DI, int DJ, typename S> struct Deriv2 {
     else
       // d_xz = D_x(d_z), d_yz = D_y(d_z)
       return fd_1st<ORD, DI>(s.layout5, f.dz, i, j, k, s.invDx);
+  }
+
+  // Only with LiveStencils
+  template <typename S1 = S,
+            std::enable_if_t<detail::is_stencils<S1, LiveStencils<T>>, int> = 0>
+  CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE T operator()(const T *gf,
+                                                                  int i, int j,
+                                                                  int k) const {
+    return fd_2nd<ORD, DI, DJ>(s.layout2, gf, i, j, k, s.invDx);
   }
 };
 
