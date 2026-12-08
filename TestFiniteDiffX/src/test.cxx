@@ -6,11 +6,12 @@
 #include <cctk_Arguments.h>
 #include <cctk_Parameters.h>
 
+#include <cformx.hxx>
 #include <finitediffx_derivsGF3D5.hxx>
 #include <finitediffx_derivsinline.hxx>
 #include <finitediffx_dissinline.hxx>
-#include <cformx.hxx>
 #include <finitediffx_gf3d5factory.hxx>
+#include <finitediffx_storedfields.hxx>
 
 namespace TestFiniteDiffX {
 using namespace Loop;
@@ -170,6 +171,58 @@ template <int ORD> void derivs_live(CCTK_ARGUMENTS) {
       });
 }
 
+// The stored route: one kernel stores d_y and d_z of chi, and a second one
+// takes all nine derivatives where it uses them, the three mixed ones as
+// stencils on the two stored arrays (finitediffx_storedfields.hxx).
+template <int ORD> void derivs_stored(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
+
+  const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
+                                    1. / CCTK_DELTA_SPACE(1),
+                                    1. / CCTK_DELTA_SPACE(2)};
+
+  const GF3D2layout layout2(cctkGH, {0, 0, 0});
+
+  const CCTK_REAL *gf_chi = chi;
+
+  const GridDescBaseDevice grid(cctkGH);
+
+  // What is stored is this list: one field, so two arrays
+  const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
+  const StoredFields stored(layout5, gf_chi);
+  stored.template store<ORD>(grid, layout2, invDxyz);
+
+  const StoredStencils<CCTK_REAL> stencils{layout2, layout5, invDxyz};
+  const Deriv1<ORD, 1, decltype(stencils)> calcderivs1_1{stencils};
+  const Deriv1<ORD, 2, decltype(stencils)> calcderivs1_2{stencils};
+  const Deriv1<ORD, 3, decltype(stencils)> calcderivs1_3{stencils};
+  const Deriv2<ORD, 1, 1, decltype(stencils)> calcderivs2_11{stencils};
+  const Deriv2<ORD, 1, 2, decltype(stencils)> calcderivs2_12{stencils};
+  const Deriv2<ORD, 1, 3, decltype(stencils)> calcderivs2_13{stencils};
+  const Deriv2<ORD, 2, 2, decltype(stencils)> calcderivs2_22{stencils};
+  const Deriv2<ORD, 2, 3, decltype(stencils)> calcderivs2_23{stencils};
+  const Deriv2<ORD, 3, 3, decltype(stencils)> calcderivs2_33{stencils};
+
+  // The kernel captures a copy of the stored field, not the structured
+  // binding, which a lambda cannot capture before C++20
+  const auto &[stored_chi] = stored.fields();
+  const auto schi = stored_chi;
+
+  grid.loop_int_device<0, 0, 0>(
+      grid.nghostzones, [=] ARITH_DEVICE(const PointDesc &p) ARITH_INLINE {
+        const int ijk = layout2.linear(p.i, p.j, p.k);
+        dxchi[ijk] = calcderivs1_1(schi, p.i, p.j, p.k);
+        dychi[ijk] = calcderivs1_2(schi, p.i, p.j, p.k);
+        dzchi[ijk] = calcderivs1_3(schi, p.i, p.j, p.k);
+        dxxchi[ijk] = calcderivs2_11(schi, p.i, p.j, p.k);
+        dxychi[ijk] = calcderivs2_12(schi, p.i, p.j, p.k);
+        dxzchi[ijk] = calcderivs2_13(schi, p.i, p.j, p.k);
+        dyychi[ijk] = calcderivs2_22(schi, p.i, p.j, p.k);
+        dyzchi[ijk] = calcderivs2_23(schi, p.i, p.j, p.k);
+        dzzchi[ijk] = calcderivs2_33(schi, p.i, p.j, p.k);
+      });
+}
+
 extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
   DECLARE_CCTK_PARAMETERS;
@@ -178,8 +231,8 @@ extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
     if (cctk_nghostzones[d] < deriv_order / 2)
       CCTK_VERROR("Need at least %d ghost zones", deriv_order / 2);
 
+  // The order is chosen here, on the host, once per call
   if (calc_derivs_live) {
-    // The order is chosen here, on the host, once per call
     switch (deriv_order) {
     case 2:
       derivs_live<2>(CCTK_PASS_CTOC);
@@ -197,51 +250,22 @@ extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
       CCTK_VERROR("Unsupported deriv_order %d", int(deriv_order));
     }
   } else {
-    const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
-                                      1. / CCTK_DELTA_SPACE(1),
-                                      1. / CCTK_DELTA_SPACE(2)};
-
-    const GF3D2layout layout2(cctkGH, {0, 0, 0});
-
-    const CCTK_REAL *gf_chi = chi;
-
-    /* Define temp tail vars */
-    constexpr int nvars = 9;
-    int ivar = 0;
-    const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
-    GF3D5Factory<CCTK_REAL> fct(layout5, nvars, ivar);
-    const auto tl_dchi = fct.make_vec_gf();
-    const auto tl_ddchi = fct.make_smat_gf();
-    if (ivar != nvars)
-      CCTK_VERROR("Wrong number of temporary variables: nvars=%d ivar=%d",
-                  nvars, ivar);
-    ivar = -1;
-
-    const GridDescBaseDevice grid(cctkGH);
-
-    // Define derivs lambdas
-    const auto calcderivs2nd = [&](const auto &dgf, const auto &ddgf,
-                                   const auto &gf_) {
-      calc_derivs2nd<0, 0, 0>(grid, layout5, dgf, ddgf, layout2, gf_, invDxyz,
-                              deriv_order);
-    };
-
-    calcderivs2nd(tl_dchi, tl_ddchi, gf_chi);
-
-    grid.loop_int_device<0, 0, 0>(
-        grid.nghostzones, [=] ARITH_DEVICE(const PointDesc &p) ARITH_INLINE {
-          const int ijk = layout2.linear(p.i, p.j, p.k);
-          const int ijk5 = layout5.linear(p.i, p.j, p.k);
-          dxchi[ijk] = tl_dchi[0].ptr[ijk5];
-          dychi[ijk] = tl_dchi[1].ptr[ijk5];
-          dzchi[ijk] = tl_dchi[2].ptr[ijk5];
-          dxxchi[ijk] = tl_ddchi[0].ptr[ijk5];
-          dxychi[ijk] = tl_ddchi[1].ptr[ijk5];
-          dxzchi[ijk] = tl_ddchi[2].ptr[ijk5];
-          dyychi[ijk] = tl_ddchi[3].ptr[ijk5];
-          dyzchi[ijk] = tl_ddchi[4].ptr[ijk5];
-          dzzchi[ijk] = tl_ddchi[5].ptr[ijk5];
-        });
+    switch (deriv_order) {
+    case 2:
+      derivs_stored<2>(CCTK_PASS_CTOC);
+      break;
+    case 4:
+      derivs_stored<4>(CCTK_PASS_CTOC);
+      break;
+    case 6:
+      derivs_stored<6>(CCTK_PASS_CTOC);
+      break;
+    case 8:
+      derivs_stored<8>(CCTK_PASS_CTOC);
+      break;
+    default:
+      CCTK_VERROR("Unsupported deriv_order %d", int(deriv_order));
+    }
   }
 }
 

@@ -236,12 +236,13 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
    * fd_1st<ORD, DI> and fd_2nd<ORD, DI, DJ> forward to fd_1_oN and fd_2_oN
    * above, so a caller which holds the order as a template argument names
    * one function for all four orders. An order with no stencil does not
-   * compile.
+   * compile. fd_1st takes any layout, as fd_1_oN does; fd_2nd takes the
+   * GF3D2layout that fd_2_oN takes.
    *)
 
-  "template <int ORD, int DI, typename T>",
+  "template <int ORD, int DI, typename T, typename Layout>",
   "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
-  "fd_1st(const GF3D2layout &layout, const T *gf, "
+  "fd_1st(const Layout &layout, const T *gf, "
     <> "int i, int j, int k, const std::array<T, 3> &invDx) {",
   "  static_assert(ORD == 2 || ORD == 4 || ORD == 6 || ORD == 8,",
   "                \"unsupported finite-difference order\");",

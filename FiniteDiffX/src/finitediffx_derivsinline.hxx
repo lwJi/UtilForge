@@ -270,9 +270,9 @@ fd_2_o8(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::
   }
 }
 
-template <int ORD, int DI, typename T>
+template <int ORD, int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
-fd_1st(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
+fd_1st(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
   static_assert(ORD == 2 || ORD == 4 || ORD == 6 || ORD == 8,
                 "unsupported finite-difference order");
   if constexpr (ORD == 2) {
