@@ -17,6 +17,10 @@ BOOLEAN calc_derivs_live "Calculate FD derivatives on the fly instead of storing
 {
 } no
 
+BOOLEAN calc_derivs_sink "Calculate FD derivatives through the launchers that hand them to a function of the caller; calc_derivs_live takes precedence"
+{
+} no
+
 CCTK_REAL kxx "par for polynomial"
 {
   *:* :: ""

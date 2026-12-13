@@ -170,6 +170,66 @@ template <int ORD> void derivs_live(CCTK_ARGUMENTS) {
       });
 }
 
+// The sink route: the forms of the launchers that hand the derivatives of a
+// point to a function of the caller, each with one field. calc_derivs1st
+// stores nothing, so its sink writes the three first derivatives.
+// calc_derivs2nd stores the first derivatives on tiles, which nothing here
+// reads back, and its sink writes the six second derivatives.
+//
+// The two sinks are device lambdas, so this is a named function, as
+// derivs_live is, and they are not written inside a generic lambda.
+void derivs_sink(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
+  DECLARE_CCTK_PARAMETERS;
+
+  const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
+                                    1. / CCTK_DELTA_SPACE(1),
+                                    1. / CCTK_DELTA_SPACE(2)};
+
+  const GF3D2layout layout2(cctkGH, {0, 0, 0});
+
+  constexpr std::size_t nfields = 1;
+  const array<const CCTK_REAL *, nfields> gf_chi{chi};
+
+  // The tiles calc_derivs2nd stores the first derivatives on
+  constexpr int nvars = 3;
+  int ivar = 0;
+  const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
+  GF3D5Factory<CCTK_REAL> fct(layout5, nvars, ivar);
+  const array<array<GF3D5<CCTK_REAL>, 3>, nfields> tl_dchi{fct.make_vec_gf()};
+  if (ivar != nvars)
+    CCTK_VERROR("Wrong number of temporary variables: nvars=%d ivar=%d", nvars,
+                ivar);
+  ivar = -1;
+
+  const GridDescBaseDevice grid(cctkGH);
+
+  calc_derivs1st<0, 0, 0>(
+      grid, layout2, gf_chi, invDxyz, deriv_order,
+      [=] CCTK_DEVICE(const PointDesc &p,
+                      const array<array<CCTK_REAL, 3>, nfields> &d)
+          CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            const int ijk = layout2.linear(p.i, p.j, p.k);
+            dxchi[ijk] = d[0][0];
+            dychi[ijk] = d[0][1];
+            dzchi[ijk] = d[0][2];
+          });
+
+  calc_derivs2nd<0, 0, 0>(
+      grid, layout5, tl_dchi, layout2, gf_chi, invDxyz, deriv_order,
+      [=] CCTK_DEVICE(const PointDesc &p,
+                      const array<array<CCTK_REAL, 6>, nfields> &dd)
+          CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            const int ijk = layout2.linear(p.i, p.j, p.k);
+            dxxchi[ijk] = dd[0][0];
+            dxychi[ijk] = dd[0][1];
+            dxzchi[ijk] = dd[0][2];
+            dyychi[ijk] = dd[0][3];
+            dyzchi[ijk] = dd[0][4];
+            dzzchi[ijk] = dd[0][5];
+          });
+}
+
 extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
   DECLARE_CCTK_PARAMETERS;
@@ -196,6 +256,8 @@ extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
     default:
       CCTK_VERROR("Unsupported deriv_order %d", int(deriv_order));
     }
+  } else if (calc_derivs_sink) {
+    derivs_sink(CCTK_PASS_CTOC);
   } else {
     const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
                                       1. / CCTK_DELTA_SPACE(1),
