@@ -19,6 +19,72 @@ SetPrintDate[False];
 (* Print to Files *)
 (******************)
 
+
+(* PROBE, compile only: seven slots of calc_derivs1st_diss hold the kernel of
+   derivative order 8 with calc_diss<4> in another arrangement, so that one
+   build of rhs.cxx.o has them side by side. Never run, never merged. *)
+probeArgs = "(layout2, gf_, p.i, p.j, p.k, invDxyz)";
+probeFd[d_] := "fd_1_o8<" <> ToString[d] <> ">" <> probeArgs;
+probeDl[d_] := "diss_6_o6<" <> ToString[d] <> ">" <> probeArgs;
+probeDiss = "diss_coeff * calc_diss<4>" <> probeArgs;
+probeSum = "diss_coeff * (T(1) / T(64)) * (s1 + s2 + s3)";
+probeStores = {
+  "          gf_diss_[ijk] = diss;",
+  "          dgf[0].ptr[ijk5] = d1;",
+  "          dgf[1].ptr[ijk5] = d2;",
+  "          dgf[2].ptr[ijk5] = d3;"};
+probeC[name_, expr_] := "          const T " <> name <> " = " <> expr <> ";";
+probeS[lhs_, expr_] := "          " <> lhs <> " = " <> expr <> ";";
+probeDir = {"p.i", "p.j", "p.k"};
+probeIdx[d_, n_] := "layout2.linear(" <> StringRiffle[
+  Table[probeDir[[e]] <> If[e == d, If[n > 0, " + ", " - "] <> ToString[Abs[n]], ""], {e, 1, 3}], ", "] <> ")";
+probeName[d_, n_] := {"x", "y", "z"}[[d]] <> If[n > 0, "p", "m"] <> ToString[Abs[n]];
+probeLoads[d_] := Table[probeC[probeName[d, n], "gf_[" <> probeIdx[d, n] <> "]"], {n, {-4, -3, -2, -1, 1, 2, 3, 4}}];
+probeD[d_] := Module[{u = probeName[d, #]&},
+  "(invDxyz[" <> ToString[d - 1] <> "]*(-672*" <> u[-1] <> " + 168*" <> u[-2] <> " - 32*" <> u[-3] <> " + 3*" <> u[-4]
+  <> " + 672*" <> u[1] <> " - 168*" <> u[2] <> " + 32*" <> u[3] <> " - 3*" <> u[4] <> "))/840."];
+probeSx[d_] := Module[{u = probeName[d, #]&},
+  "invDxyz[" <> ToString[d - 1] <> "]*(-20*u0 + 15*" <> u[-1] <> " - 6*" <> u[-2] <> " + " <> u[-3]
+  <> " + 15*" <> u[1] <> " - 6*" <> u[2] <> " + " <> u[3] <> ")"];
+probeBody[aOrd_, bOrd_] := Switch[{aOrd, bOrd},
+  {2, 2}, (* A: the derivatives, then the term, then the stores *)
+    {probeC["d1", probeFd[1]], probeC["d2", probeFd[2]], probeC["d3", probeFd[3]], probeC["diss", probeDiss], probeStores},
+  {2, 4}, (* B: each value stored as it is computed, the term first *)
+    {probeS["gf_diss_[ijk]", probeDiss], Table[probeS["dgf[" <> ToString[d - 1] <> "].ptr[ijk5]", probeFd[d]], {d, 1, 3}]},
+  {2, 6}, (* C: each value stored as it is computed, the term last *)
+    {Table[probeS["dgf[" <> ToString[d - 1] <> "].ptr[ijk5]", probeFd[d]], {d, 1, 3}], probeS["gf_diss_[ijk]", probeDiss]},
+  {2, 8}, (* D: by direction, the line of the term beside the derivative; stores at the end *)
+    {Table[{probeC["s" <> ToString[d], probeDl[d]], probeC["d" <> ToString[d], probeFd[d]]}, {d, 1, 3}],
+     probeC["diss", probeSum], probeStores},
+  {4, 2}, (* E: by direction, the derivative stored after its direction *)
+    {Table[{probeC["s" <> ToString[d], probeDl[d]], probeS["dgf[" <> ToString[d - 1] <> "].ptr[ijk5]", probeFd[d]]}, {d, 1, 3}],
+     probeS["gf_diss_[ijk]", probeSum]},
+  {4, 4}, (* F: each of the 25 points loaded once by name; stores at the end *)
+    {probeC["u0", "gf_[layout2.linear(p.i, p.j, p.k)]"],
+     Table[{probeLoads[d], probeC["d" <> ToString[d], probeD[d]], probeC["s" <> ToString[d], probeSx[d]]}, {d, 1, 3}],
+     probeC["diss", probeSum], probeStores},
+  {4, 8}, (* F2: as F, with the derivative stored after its direction *)
+    {probeC["u0", "gf_[layout2.linear(p.i, p.j, p.k)]"],
+     Table[{probeLoads[d], probeC["s" <> ToString[d], probeSx[d]], probeS["dgf[" <> ToString[d - 1] <> "].ptr[ijk5]", probeD[d]]}, {d, 1, 3}],
+     probeS["gf_diss_[ijk]", probeSum]},
+  {4, 6}, (* G: the term between the derivatives; stores at the end *)
+    {probeC["d1", probeFd[1]], probeC["diss", probeDiss], probeC["d2", probeFd[2]], probeC["d3", probeFd[3]], probeStores},
+  _, (* the kernel of the branch finitediffx-derivs1st-diss *)
+    {
+          "          const T diss = diss_coeff * calc_diss<" <> ToString[bOrd]
+                                    <> ">(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+          "          const T d1 = fd_1_o" <> ToString[aOrd]
+                                    <> "<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+          "          const T d2 = fd_1_o" <> ToString[aOrd]
+                                    <> "<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+          "          const T d3 = fd_1_o" <> ToString[aOrd]
+                                    <> "<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
+          "          gf_diss_[ijk] = diss;",
+          "          dgf[0].ptr[ijk5] = d1;",
+          "          dgf[1].ptr[ijk5] = d2;",
+          "          dgf[2].ptr[ijk5] = d3;"
+    }];
+
 Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   "#include <loop_device.hxx>",
   "",
@@ -170,18 +236,7 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
           "        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {",
           "          const int ijk = layout2.linear(p.i, p.j, p.k);",
           "          const int ijk5 = layout5.linear(p.i, p.j, p.k);",
-          "          const T diss = diss_coeff * calc_diss<" <> ToString[bOrd]
-                                    <> ">(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d1 = fd_1_o" <> ToString[aOrd]
-                                    <> "<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d2 = fd_1_o" <> ToString[aOrd]
-                                    <> "<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d3 = fd_1_o" <> ToString[aOrd]
-                                    <> "<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          gf_diss_[ijk] = diss;",
-          "          dgf[0].ptr[ijk5] = d1;",
-          "          dgf[1].ptr[ijk5] = d2;",
-          "          dgf[2].ptr[ijk5] = d3;",
+          probeBody[aOrd, bOrd],
           "        });",
           "      break;",
           "    }"
