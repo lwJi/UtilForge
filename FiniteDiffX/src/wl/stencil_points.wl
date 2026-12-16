@@ -24,8 +24,8 @@ StencilPoints[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ] :=
 (* The name of the line form of a stencil: the function of the values at
    StencilPoints, in that order, followed by the inverse grid spacing *)
 
-FDLineName[accuracyOrd_?IntegerQ] :=
-  "fd_1_o" <> ToString[accuracyOrd] <> "_line";
+FDLineName[fdOrd_?IntegerQ, accuracyOrd_?IntegerQ] :=
+  "fd_" <> ToString[fdOrd] <> "_o" <> ToString[accuracyOrd] <> "_line";
 
 DissLineName[accuracyOrd_?IntegerQ] :=
   "diss_" <> ToString[accuracyOrd] <> "_o" <> ToString[accuracyOrd] <> "_line";

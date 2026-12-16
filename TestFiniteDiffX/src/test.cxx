@@ -310,22 +310,25 @@ extern "C" void TestFiniteDiffX_CalcDiss(CCTK_ARGUMENTS) {
     // A kernel of its own
     calcdiss(chi, chi_diss);
   } else {
-    // The stored route takes the term from the kernel that stores the first
+    // The stored route takes the term from the kernel that stores the second
     // derivatives, at coefficient 1 and with the dissipation that goes with
     // deriv_order, so that chi_diss is the calc_diss<deriv_order> of the
-    // live route. The three derivatives it stores are not read here
-    constexpr int nvars = 3;
+    // live route. The nine derivatives it stores are not read here.
+    // calc_derivs1st_diss has no test in this thorn: one chi_diss checks one
+    // function
+    constexpr int nvars = 9;
     int ivar = 0;
     const GF3D5layout layout5 = get_GF3D5layout<0, 0, 0>(cctkGH);
     GF3D5Factory<CCTK_REAL> fct(layout5, nvars, ivar);
     const auto tl_dchi = fct.make_vec_gf();
+    const auto tl_ddchi = fct.make_smat_gf();
     if (ivar != nvars)
       CCTK_VERROR("Wrong number of temporary variables: nvars=%d ivar=%d",
                   nvars, ivar);
     ivar = -1;
 
-    calc_derivs1st_diss<0, 0, 0>(grid, layout5, tl_dchi, layout2, chi, chi_diss,
-                                 CCTK_REAL(1), invDxyz, deriv_order,
+    calc_derivs2nd_diss<0, 0, 0>(grid, layout5, tl_dchi, tl_ddchi, layout2, chi,
+                                 chi_diss, CCTK_REAL(1), invDxyz, deriv_order,
                                  deriv_order);
   }
 }

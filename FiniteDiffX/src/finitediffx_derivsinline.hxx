@@ -94,6 +94,34 @@ fd_1_o8(const Layout &layout, const T *gf, int i, int j, int k, const std::array
     (invDx[D]*(-672*gf[m1] + 168*gf[m2] - 32*gf[m3] + 3*gf[m4] + 672*gf[p1] - 168*gf[p2] + 32*gf[p3] - 3*gf[p4]))/840.;
 }
 
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_2_o2_line(const T m1, const T c0, const T p1, const T invdx) {
+  return
+    CFormX::Power(invdx,2)*(-2*c0 + m1 + p1);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_2_o4_line(const T m2, const T m1, const T c0, const T p1, const T p2, const T invdx) {
+  return
+    (CFormX::Power(invdx,2)*(-30*c0 + 16*m1 - m2 + 16*p1 - p2))/12.;
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_2_o6_line(const T m3, const T m2, const T m1, const T c0, const T p1, const T p2, const T p3, const T invdx) {
+  return
+    (CFormX::Power(invdx,2)*(-490*c0 + 270*m1 - 27*m2 + 2*m3 + 270*p1 - 27*p2 + 2*p3))/180.;
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_2_o8_line(const T m4, const T m3, const T m2, const T m1, const T c0, const T p1, const T p2, const T p3, const T p4, const T invdx) {
+  return
+    (CFormX::Power(invdx,2)*(-14350*c0 + 8064*m1 - 1008*m2 + 128*m3 - 9*m4 + 8064*p1 - 1008*p2 + 128*p3 - 9*p4))/5040.;
+}
+
 template <int DI, int DJ, typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
 fd_2_o2(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
