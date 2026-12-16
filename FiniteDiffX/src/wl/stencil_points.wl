@@ -3,11 +3,11 @@
 (* stencil_points.wl *)
 
 (**
- * The points of a centred line stencil, for the scripts which write a
+ * The points of a centred line stencil, for the script which writes a
  * stencil as a function of the values at its points
- * (finitediffx_derivsinline.wl) and the scripts which call one with values
- * they have loaded (finitediffx_derivsGF3D5.wl). Both take the points, and
- * so the order of the arguments, from here.
+ * (finitediffx_derivsinline.wl) and the script which calls one with values
+ * it has loaded (finitediffx_derivsGF3D5.wl). Both take the points, and so
+ * the order of the arguments, from here.
  *)
 
 (* The offsets along the line whose coefficient is not zero, in ascending

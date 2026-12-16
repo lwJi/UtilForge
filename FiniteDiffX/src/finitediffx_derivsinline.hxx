@@ -28,7 +28,7 @@ fd_1_o2(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int m1 = layout.linear(i + (D == 0 ? -1 : 0), j + (D == 1 ? -1 : 0), k + (D == 2 ? -1 : 0));
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   return
-    fd_1_o2_line(gf[m1], gf[p1], invDx[D]);
+    (invDx[D]*(-gf[m1] + gf[p1]))/2.;
 }
 
 template <typename T>
@@ -47,7 +47,7 @@ fd_1_o4(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   return
-    fd_1_o4_line(gf[m2], gf[m1], gf[p1], gf[p2], invDx[D]);
+    (invDx[D]*(-8*gf[m1] + gf[m2] + 8*gf[p1] - gf[p2]))/12.;
 }
 
 template <typename T>
@@ -68,7 +68,7 @@ fd_1_o6(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   return
-    fd_1_o6_line(gf[m3], gf[m2], gf[m1], gf[p1], gf[p2], gf[p3], invDx[D]);
+    (invDx[D]*(-45*gf[m1] + 9*gf[m2] - gf[m3] + 45*gf[p1] - 9*gf[p2] + gf[p3]))/60.;
 }
 
 template <typename T>
@@ -91,7 +91,7 @@ fd_1_o8(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   return
-    fd_1_o8_line(gf[m4], gf[m3], gf[m2], gf[m1], gf[p1], gf[p2], gf[p3], gf[p4], invDx[D]);
+    (invDx[D]*(-672*gf[m1] + 168*gf[m2] - 32*gf[m3] + 3*gf[m4] + 672*gf[p1] - 168*gf[p2] + 32*gf[p3] - 3*gf[p4]))/840.;
 }
 
 template <int DI, int DJ, typename T>
@@ -347,7 +347,7 @@ diss_4_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   return
-    diss_4_o4_line(gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], invDx[D]);
+    invDx[D]*(6*gf[c0] - 4*gf[m1] + gf[m2] - 4*gf[p1] + gf[p2]);
 }
 
 template <typename T>
@@ -369,7 +369,7 @@ diss_6_o6(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   return
-    diss_6_o6_line(gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], invDx[D]);
+    invDx[D]*(-20*gf[c0] + 15*gf[m1] - 6*gf[m2] + gf[m3] + 15*gf[p1] - 6*gf[p2] + gf[p3]);
 }
 
 template <typename T>
@@ -393,7 +393,7 @@ diss_8_o8(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   return
-    diss_8_o8_line(gf[m4], gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], gf[p4], invDx[D]);
+    invDx[D]*(70*gf[c0] - 56*gf[m1] + 28*gf[m2] - 8*gf[m3] + gf[m4] - 56*gf[p1] + 28*gf[p2] - 8*gf[p3] + gf[p4]);
 }
 
 template <typename T>
@@ -419,7 +419,7 @@ diss_10_o10(const GF3D2layout &layout, const T *gf, int i, int j, int k, const s
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   const int p5 = layout.linear(i + (D == 0 ? 5 : 0), j + (D == 1 ? 5 : 0), k + (D == 2 ? 5 : 0));
   return
-    diss_10_o10_line(gf[m5], gf[m4], gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], gf[p4], gf[p5], invDx[D]);
+    invDx[D]*(-252*gf[c0] + 210*gf[m1] - 120*gf[m2] + 45*gf[m3] - 10*gf[m4] + gf[m5] + 210*gf[p1] - 120*gf[p2] + 45*gf[p3] - 10*gf[p4] + gf[p5]);
 }
 
 } // namespace FiniteDiffX

@@ -132,8 +132,7 @@ FDExpression[OptionsPattern[],
     {StringReplace[buf, rule]}
   ];
 
-(* The line form of a stencil: its arguments where it is defined, and where
-   it is called with the values of gf at the indexes of Indexes3D *)
+(* The arguments of the line form of a stencil *)
 
 LineParameters[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ] :=
   StringRiffle[
@@ -141,14 +140,6 @@ LineParameters[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ] :=
       "const T " <> ToString[GetGFIndexName[#]]& /@
         StencilPoints[accuracyOrd, fdOrd],
       "const T invdx"
-    ], ", "];
-
-LineValues[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ, strIdx_?StringQ] :=
-  StringRiffle[
-    Append[
-      "gf[" <> ToString[GetGFIndexName[#]] <> "]"& /@
-        StencilPoints[accuracyOrd, fdOrd],
-      strIdx <> "[D]"
     ], ", "];
 
 FDExpressionMix2nd[accuracyOrd_?IntegerQ, strIdx_?StringQ] :=
@@ -202,11 +193,15 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
    *)
 
   (**
-   * fd_1_oN_line is the stencil as a function of the values at its points
-   * along a line, in ascending order, and of the inverse grid spacing.
-   * fd_1_oN loads the values and calls it. A kernel which shares points
-   * between stencils loads each point once and calls the line forms
-   * (calc_derivs1st_diss in finitediffx_derivsGF3D5.hxx).
+   * fd_1_oN_line is the stencil of fd_1_oN as a function of the values at
+   * its points along a line, in ascending order, and of the inverse grid
+   * spacing. A kernel which shares points between stencils loads each point
+   * once and calls the line forms (calc_derivs1st_diss in
+   * finitediffx_derivsGF3D5.hxx).
+   *
+   * The two forms are written from one FDExpression, so they have the same
+   * weights. fd_1_oN does not call its line form: when it did, the device
+   * compiler gave every kernel which calls fd_1_oN other code.
    *)
 
   Table[
@@ -225,7 +220,7 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
                <> "int i, int j, int k, const std::array<T, 3> &invDx) {",
       Indexes3D[aOrd, 1, "DI"],
       "  return",
-      "    " <> FDLineName[aOrd] <> "(" <> LineValues[aOrd, 1, "invDx"] <> ");",
+      FDExpression[aOrd, 1, "invDx"],
       "}",
       ""
     },
@@ -309,7 +304,7 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
   (********************************************)
 
   (* diss_N_oN_line is the line form of diss_N_oN, as fd_1_oN_line is of
-     fd_1_oN *)
+     fd_1_oN, and for the same reason diss_N_oN does not call it *)
 
   Table[
     {
@@ -328,8 +323,7 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
               <> "int i, int j, int k, const std::array<T, 3> &invDx) {",
       Indexes3D[aOrd, aOrd, "DI"],
       "  return",
-      "    " <> DissLineName[aOrd] <> "("
-             <> LineValues[aOrd, aOrd, "invDx"] <> ");",
+      FDExpression[{ForDissipation -> True}, aOrd, aOrd, "invDx"],
       "}",
       ""
     },
