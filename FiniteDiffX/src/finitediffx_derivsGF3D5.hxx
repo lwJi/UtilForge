@@ -6,10 +6,12 @@
 
 #include <loop_device.hxx>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
 #include "finitediffx_derivsinline.hxx"
+#include "finitediffx_dissinline.hxx"
 #include "finitediffx_gf3d5factory.hxx"
 
 namespace FiniteDiffX {
@@ -101,6 +103,398 @@ calc_derivs1st(const GridDescBaseDevice &grid,
   for (int a = 0; a < 6; ++a)
     calc_derivs1st<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
                                invDxyz, deriv_order);
+}
+
+
+// The three first derivatives on layout5 and, from the same kernel, the
+// dissipation term of the field,
+//
+//   gf_diss_ = diss_coeff * calc_diss<diss_deriv_order>(gf_),
+//
+// on layout2, on the tile interior. diss_deriv_order is the template
+// argument of calc_diss (finitediffx_dissinline.hxx), whose stencil reaches
+// diss_deriv_order / 2 + 1 points. A kernel holds one derivative order and
+// one dissipation order, and both are chosen here, on the host. It computes
+// its four values before it stores any, so that no store stands between
+// two loads of one point of gf_.
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<GF3D5<T>, 3> &dgf,
+                    const GF3D2layout &layout2,
+                    const T *gf_,
+                    T *gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  // The check of the ghost zones takes the stencil widths from the two
+  // orders, so they are checked first
+  if (deriv_order != 2 && deriv_order != 4 && deriv_order != 6 &&
+      deriv_order != 8)
+    CCTK_VERROR("calc_derivs1st_diss: unsupported deriv_order %d",
+                deriv_order);
+  if (diss_deriv_order != 2 && diss_deriv_order != 4 &&
+      diss_deriv_order != 6 && diss_deriv_order != 8)
+    CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                diss_deriv_order);
+
+  // The kernel reads the grid function g points away in each direction:
+  // the wider of the derivative stencil and the dissipation stencil
+  const int g = std::max(deriv_order / 2, diss_deriv_order / 2 + 1);
+  if (any(grid.nghostzones < g))
+    CCTK_VERROR("calc_derivs1st_diss: deriv_order %d with diss_deriv_order "
+                "%d needs at least %d ghost zones in each direction, and "
+                "there are (%d, %d, %d)",
+                deriv_order, diss_deriv_order, g, grid.nghostzones[0],
+                grid.nghostzones[1], grid.nghostzones[2]);
+
+  switch (deriv_order) {
+  case 2: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o2<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o2<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o2<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<4>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o2<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o2<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o2<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<6>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o2<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o2<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o2<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<8>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o2<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o2<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o2<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 4: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o4<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o4<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o4<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<4>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o4<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o4<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o4<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<6>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o4<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o4<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o4<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<8>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o4<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o4<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o4<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 6: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o6<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o6<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o6<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<4>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o6<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o6<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o6<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<6>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o6<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o6<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o6<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<8>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o6<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o6<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o6<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 8: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o8<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o8<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o8<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<4>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o8<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o8<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o8<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<6>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o8<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o8<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o8<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T diss = diss_coeff * calc_diss<8>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d1 = fd_1_o8<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d2 = fd_1_o8<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          const T d3 = fd_1_o8<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);
+          gf_diss_[ijk] = diss;
+          dgf[0].ptr[ijk5] = d1;
+          dgf[1].ptr[ijk5] = d2;
+          dgf[2].ptr[ijk5] = d3;
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  default:
+    CCTK_VERROR("calc_derivs1st_diss: unsupported deriv_order %d",
+                deriv_order);
+  }
+}
+
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<array<GF3D5<T>, 3>, 3> &dgf,
+                    const GF3D2layout &layout2,
+                    const array<const T *, 3> &gf_,
+                    const array<T *, 3> &gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  for (int a = 0; a < 3; ++a)
+    calc_derivs1st_diss<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
+                                    gf_diss_[a], diss_coeff, invDxyz,
+                                    deriv_order, diss_deriv_order);
+}
+
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<array<GF3D5<T>, 3>, 6> &dgf,
+                    const GF3D2layout &layout2,
+                    const array<const T *, 6> &gf_,
+                    const array<T *, 6> &gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  for (int a = 0; a < 6; ++a)
+    calc_derivs1st_diss<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
+                                    gf_diss_[a], diss_coeff, invDxyz,
+                                    deriv_order, diss_deriv_order);
 }
 
 
