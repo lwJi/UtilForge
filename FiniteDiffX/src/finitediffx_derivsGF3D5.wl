@@ -14,6 +14,77 @@ SetVerbose[False];
 
 SetPrintDate[False];
 
+<<wl/stencil_points.wl
+
+
+(******************************************************************************)
+(*                     The kernel of calc_derivs1st_diss                      *)
+(******************************************************************************)
+(**
+ * Lines of the kernel which stores the three first derivatives of order aOrd
+ * and the dissipation term calc_diss<bOrd> of one field.
+ *
+ * The derivative stencil and the dissipation stencil share points along
+ * each line and the centre is on all three lines. The kernel loads each
+ * point once, by name, and hands the values to the line forms of the
+ * stencils (finitediffx_derivsinline.hxx) and to calc_diss_lines
+ * (finitediffx_dissinline.hxx). It stores a derivative when its direction is
+ * done, so that it does not hold the points of all three lines at once.
+ *)
+
+Derivs1stDissKernel[aOrd_?IntegerQ, bOrd_?IntegerQ] :=
+  Module[{dOrd, fdPoints, dissPoints, points, strDir, strIdx, name, index,
+          indent},
+    (* calc_diss<bOrd> sums the line stencils diss_dOrd_odOrd *)
+    dOrd = bOrd + 2;
+    fdPoints = StencilPoints[aOrd, 1];
+    dissPoints = StencilPoints[dOrd, dOrd];
+    (* The points of a line off the centre, which either stencil reads *)
+    points = DeleteCases[Union[fdPoints, dissPoints], 0];
+    strDir = {"x", "y", "z"};
+    strIdx = {"p.i", "p.j", "p.k"};
+    indent = "          ";
+    (* The value at a point: c0 at the centre, xm2, yp1, ... off it *)
+    name[d_, n_] :=
+      If[n == 0, "c0", strDir[[d]] <> ToString[GetGFIndexName[n]]];
+    index[d_, n_] :=
+      "layout2.linear(" <> StringRiffle[
+        Table[
+          strIdx[[e]] <>
+            If[e == d, If[n > 0, " + ", " - "] <> ToString[Abs[n]], ""],
+          {e, 1, 3}
+        ], ", "] <> ")";
+    {
+      indent <> "const int ijk = layout2.linear(p.i, p.j, p.k);",
+      indent <> "const int ijk5 = layout5.linear(p.i, p.j, p.k);",
+      indent <> "const T c0 = gf_[ijk];",
+      Table[
+        {
+          Table[
+            indent <> "const T " <> name[d, n]
+                   <> " = gf_[" <> index[d, n] <> "];",
+            {n, points}
+          ],
+          indent <> "const T s" <> ToString[d] <> " = "
+                 <> DissLineName[dOrd] <> "("
+                 <> StringRiffle[
+                      Append[name[d, #]& /@ dissPoints,
+                             "invDxyz[" <> ToString[d - 1] <> "]"], ", "]
+                 <> ");",
+          indent <> "dgf[" <> ToString[d - 1] <> "].ptr[ijk5] = "
+                 <> FDLineName[aOrd] <> "("
+                 <> StringRiffle[
+                      Append[name[d, #]& /@ fdPoints,
+                             "invDxyz[" <> ToString[d - 1] <> "]"], ", "]
+                 <> ");"
+        },
+        {d, 1, 3}
+      ],
+      indent <> "gf_diss_[ijk] = diss_coeff * calc_diss_lines<"
+             <> ToString[bOrd] <> ">(s1, s2, s3);"
+    }
+  ];
+
 
 (******************)
 (* Print to Files *)
@@ -118,9 +189,12 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
   "// on layout2, on the tile interior. diss_deriv_order is the template",
   "// argument of calc_diss (finitediffx_dissinline.hxx), whose stencil reaches",
   "// diss_deriv_order / 2 + 1 points. A kernel holds one derivative order and",
-  "// one dissipation order, and both are chosen here, on the host. It computes",
-  "// its four values before it stores any, so that no store stands between",
-  "// two loads of one point of gf_.",
+  "// one dissipation order, and both are chosen here, on the host. It loads",
+  "// each point of gf_ once and calls the line forms of the stencils with the",
+  "// values: of two inlined stencils which load their own points, the device",
+  "// compiler did not share every load. A derivative is stored when its",
+  "// direction is done, which keeps the kernel from holding the points of",
+  "// all three lines at once.",
   "template <int CI, int CJ, int CK, typename T>",
   "CCTK_ATTRIBUTE_NOINLINE void",
   "calc_derivs1st_diss(const GridDescBaseDevice &grid,",
@@ -168,20 +242,7 @@ Generate["CarpetXGPU", "finitediffx_derivsGF3D5.hxx", {
           "      grid.loop_int_device<CI, CJ, CK>(",
           "        grid.nghostzones,",
           "        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {",
-          "          const int ijk = layout2.linear(p.i, p.j, p.k);",
-          "          const int ijk5 = layout5.linear(p.i, p.j, p.k);",
-          "          const T diss = diss_coeff * calc_diss<" <> ToString[bOrd]
-                                    <> ">(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d1 = fd_1_o" <> ToString[aOrd]
-                                    <> "<1>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d2 = fd_1_o" <> ToString[aOrd]
-                                    <> "<2>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          const T d3 = fd_1_o" <> ToString[aOrd]
-                                    <> "<3>(layout2, gf_, p.i, p.j, p.k, invDxyz);",
-          "          gf_diss_[ijk] = diss;",
-          "          dgf[0].ptr[ijk5] = d1;",
-          "          dgf[1].ptr[ijk5] = d2;",
-          "          dgf[2].ptr[ijk5] = d3;",
+          Derivs1stDissKernel[aOrd, bOrd],
           "        });",
           "      break;",
           "    }"

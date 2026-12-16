@@ -14,6 +14,13 @@
 namespace FiniteDiffX {
 using namespace Loop;
 
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_1_o2_line(const T m1, const T p1, const T invdx) {
+  return
+    (invdx*(-m1 + p1))/2.;
+}
+
 template <int DI, typename T, typename Layout>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
 fd_1_o2(const Layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
@@ -21,7 +28,14 @@ fd_1_o2(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int m1 = layout.linear(i + (D == 0 ? -1 : 0), j + (D == 1 ? -1 : 0), k + (D == 2 ? -1 : 0));
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   return
-    (invDx[D]*(-gf[m1] + gf[p1]))/2.;
+    fd_1_o2_line(gf[m1], gf[p1], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_1_o4_line(const T m2, const T m1, const T p1, const T p2, const T invdx) {
+  return
+    (invdx*(-8*m1 + m2 + 8*p1 - p2))/12.;
 }
 
 template <int DI, typename T, typename Layout>
@@ -33,7 +47,14 @@ fd_1_o4(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   return
-    (invDx[D]*(-8*gf[m1] + gf[m2] + 8*gf[p1] - gf[p2]))/12.;
+    fd_1_o4_line(gf[m2], gf[m1], gf[p1], gf[p2], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_1_o6_line(const T m3, const T m2, const T m1, const T p1, const T p2, const T p3, const T invdx) {
+  return
+    (invdx*(-45*m1 + 9*m2 - m3 + 45*p1 - 9*p2 + p3))/60.;
 }
 
 template <int DI, typename T, typename Layout>
@@ -47,7 +68,14 @@ fd_1_o6(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   return
-    (invDx[D]*(-45*gf[m1] + 9*gf[m2] - gf[m3] + 45*gf[p1] - 9*gf[p2] + gf[p3]))/60.;
+    fd_1_o6_line(gf[m3], gf[m2], gf[m1], gf[p1], gf[p2], gf[p3], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+fd_1_o8_line(const T m4, const T m3, const T m2, const T m1, const T p1, const T p2, const T p3, const T p4, const T invdx) {
+  return
+    (invdx*(-672*m1 + 168*m2 - 32*m3 + 3*m4 + 672*p1 - 168*p2 + 32*p3 - 3*p4))/840.;
 }
 
 template <int DI, typename T, typename Layout>
@@ -63,7 +91,7 @@ fd_1_o8(const Layout &layout, const T *gf, int i, int j, int k, const std::array
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   return
-    (invDx[D]*(-672*gf[m1] + 168*gf[m2] - 32*gf[m3] + 3*gf[m4] + 672*gf[p1] - 168*gf[p2] + 32*gf[p3] - 3*gf[p4]))/840.;
+    fd_1_o8_line(gf[m4], gf[m3], gf[m2], gf[m1], gf[p1], gf[p2], gf[p3], gf[p4], invDx[D]);
 }
 
 template <int DI, int DJ, typename T>
@@ -302,6 +330,13 @@ fd_2nd(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::a
   }
 }
 
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+diss_4_o4_line(const T m2, const T m1, const T c0, const T p1, const T p2, const T invdx) {
+  return
+    invdx*(6*c0 - 4*m1 + m2 - 4*p1 + p2);
+}
+
 template <int DI, typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
 diss_4_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std::array<T, 3> &invDx) {
@@ -312,7 +347,14 @@ diss_4_o4(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p1 = layout.linear(i + (D == 0 ? 1 : 0), j + (D == 1 ? 1 : 0), k + (D == 2 ? 1 : 0));
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   return
-    invDx[D]*(6*gf[c0] - 4*gf[m1] + gf[m2] - 4*gf[p1] + gf[p2]);
+    diss_4_o4_line(gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+diss_6_o6_line(const T m3, const T m2, const T m1, const T c0, const T p1, const T p2, const T p3, const T invdx) {
+  return
+    invdx*(-20*c0 + 15*m1 - 6*m2 + m3 + 15*p1 - 6*p2 + p3);
 }
 
 template <int DI, typename T>
@@ -327,7 +369,14 @@ diss_6_o6(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p2 = layout.linear(i + (D == 0 ? 2 : 0), j + (D == 1 ? 2 : 0), k + (D == 2 ? 2 : 0));
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   return
-    invDx[D]*(-20*gf[c0] + 15*gf[m1] - 6*gf[m2] + gf[m3] + 15*gf[p1] - 6*gf[p2] + gf[p3]);
+    diss_6_o6_line(gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+diss_8_o8_line(const T m4, const T m3, const T m2, const T m1, const T c0, const T p1, const T p2, const T p3, const T p4, const T invdx) {
+  return
+    invdx*(70*c0 - 56*m1 + 28*m2 - 8*m3 + m4 - 56*p1 + 28*p2 - 8*p3 + p4);
 }
 
 template <int DI, typename T>
@@ -344,7 +393,14 @@ diss_8_o8(const GF3D2layout &layout, const T *gf, int i, int j, int k, const std
   const int p3 = layout.linear(i + (D == 0 ? 3 : 0), j + (D == 1 ? 3 : 0), k + (D == 2 ? 3 : 0));
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   return
-    invDx[D]*(70*gf[c0] - 56*gf[m1] + 28*gf[m2] - 8*gf[m3] + gf[m4] - 56*gf[p1] + 28*gf[p2] - 8*gf[p3] + gf[p4]);
+    diss_8_o8_line(gf[m4], gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], gf[p4], invDx[D]);
+}
+
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+diss_10_o10_line(const T m5, const T m4, const T m3, const T m2, const T m1, const T c0, const T p1, const T p2, const T p3, const T p4, const T p5, const T invdx) {
+  return
+    invdx*(-252*c0 + 210*m1 - 120*m2 + 45*m3 - 10*m4 + m5 + 210*p1 - 120*p2 + 45*p3 - 10*p4 + p5);
 }
 
 template <int DI, typename T>
@@ -363,7 +419,7 @@ diss_10_o10(const GF3D2layout &layout, const T *gf, int i, int j, int k, const s
   const int p4 = layout.linear(i + (D == 0 ? 4 : 0), j + (D == 1 ? 4 : 0), k + (D == 2 ? 4 : 0));
   const int p5 = layout.linear(i + (D == 0 ? 5 : 0), j + (D == 1 ? 5 : 0), k + (D == 2 ? 5 : 0));
   return
-    invDx[D]*(-252*gf[c0] + 210*gf[m1] - 120*gf[m2] + 45*gf[m3] - 10*gf[m4] + gf[m5] + 210*gf[p1] - 120*gf[p2] + 45*gf[p3] - 10*gf[p4] + gf[p5]);
+    diss_10_o10_line(gf[m5], gf[m4], gf[m3], gf[m2], gf[m1], gf[c0], gf[p1], gf[p2], gf[p3], gf[p4], gf[p5], invDx[D]);
 }
 
 } // namespace FiniteDiffX
