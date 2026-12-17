@@ -208,7 +208,7 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
     {
       "template <typename T>",
       "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
-      FDLineName[aOrd] <> "(" <> LineParameters[aOrd, 1] <> ") {",
+      FDLineName[1, aOrd] <> "(" <> LineParameters[aOrd, 1] <> ") {",
       "  return",
       FDExpression[{OfValues -> True}, aOrd, 1, "invdx"],
       "}",
@@ -230,6 +230,23 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
   (*****************************************)
   (* Second-order Finite Difference Scheme *)
   (*****************************************)
+
+  (* fd_2_oN_line is the line form of fd_2_oN<D, D>, the second derivative
+     along one line, as fd_1_oN_line is of fd_1_oN; fd_2_oN does not call it
+     either. The mixed derivatives have no line form. *)
+
+  Table[
+    {
+      "template <typename T>",
+      "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
+      FDLineName[2, aOrd] <> "(" <> LineParameters[aOrd, 2] <> ") {",
+      "  return",
+      FDExpression[{OfValues -> True}, aOrd, 2, "invdx"],
+      "}",
+      ""
+    },
+    {aOrd, 2, 8, 2}
+  ],
 
   Table[
     {
