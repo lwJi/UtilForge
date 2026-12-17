@@ -14,6 +14,8 @@ SetVerbose[False];
 
 SetPrintDate[False];
 
+<<wl/stencil_points.wl
+
 
 (******************************************************************************)
 (*                    Finite difference stencil function                      *)
@@ -27,30 +29,20 @@ SetPrintDate[False];
 (* Lines which define the 3D indexes of the stencil points *)
 
 Indexes3D[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ, strDir_?StringQ] :=
-  Module[{stencils, solution},
-    (* Get stencils and finite difference coefficients *)
-    stencils = GetCenteringStencils[accuracyOrd];
-    solution = GetFiniteDifferenceCoefficients[stencils, fdOrd];
-    (* Construct the finite difference index expression *)
-    Join[
-      {"  constexpr int D = " <> strDir <> " - 1;"},
-      Table[
-        If[(Subscript[StencilCoefficient, index] /. solution) == 0,
-          Nothing
+  Join[
+    {"  constexpr int D = " <> strDir <> " - 1;"},
+    Table[
+      "  const int " <> ToString[GetGFIndexName[index]] <>
+        If[index == 0,
+          " = layout.linear(i, j, k);"
           ,
-          "  const int " <> ToString[GetGFIndexName[index]] <>
-            If[index == 0,
-              " = layout.linear(i, j, k);"
-              ,
-              " = layout.linear("
-                <> "i + (D == 0 ? " <> ToString[index] <> " : 0), "
-                <> "j + (D == 1 ? " <> ToString[index] <> " : 0), "
-                <> "k + (D == 2 ? " <> ToString[index] <> " : 0));"
-            ]
+          " = layout.linear("
+            <> "i + (D == 0 ? " <> ToString[index] <> " : 0), "
+            <> "j + (D == 1 ? " <> ToString[index] <> " : 0), "
+            <> "k + (D == 2 ? " <> ToString[index] <> " : 0));"
         ]
-        ,
-        {index, stencils}
-      ]
+      ,
+      {index, StencilPoints[accuracyOrd, fdOrd]}
     ]
   ];
 
@@ -110,18 +102,21 @@ Indexes3DMix2nd[accuracyOrd_?IntegerQ, strDir1_?StringQ, strDir2_?StringQ] :=
     ]
   ];
 
-(* Lines of the FD expression *)
+(* Lines of the FD expression. With OfValues the expression is of the values
+   at the stencil points, named as the indexes are, and of the inverse grid
+   spacing strIdx: the body of the line form of the stencil. *)
 
-Options[FDExpression] := {ForDissipation -> False};
+Options[FDExpression] := {ForDissipation -> False, OfValues -> False};
 
 FDExpression[OptionsPattern[],
              accuracyOrd_?IntegerQ, fdOrd_?IntegerQ, strIdx_?StringQ] :=
-  Module[{stencils, solution, buf, rule, fordiss},
-    {fordiss} = OptionValue[{ForDissipation}];
+  Module[{stencils, solution, buf, rule, fordiss, ofvalues},
+    {fordiss, ofvalues} = OptionValue[{ForDissipation, OfValues}];
     (* Rules for string replacements *)
     rule = {
-      "invdx" -> strIdx <> "[D]",
-      "Power(" -> "CFormX::Power("
+      "invdx" -> If[ofvalues, strIdx, strIdx <> "[D]"],
+      "Power(" -> "CFormX::Power(",
+      If[ofvalues, "gf[" ~~ name : (WordCharacter..) ~~ "]" :> name, Nothing]
     };
     (* Get stencils and finite difference coefficients *)
     stencils = GetCenteringStencils[accuracyOrd];
@@ -136,6 +131,16 @@ FDExpression[OptionsPattern[],
     ]] <> ";";
     {StringReplace[buf, rule]}
   ];
+
+(* The arguments of the line form of a stencil *)
+
+LineParameters[accuracyOrd_?IntegerQ, fdOrd_?IntegerQ] :=
+  StringRiffle[
+    Append[
+      "const T " <> ToString[GetGFIndexName[#]]& /@
+        StencilPoints[accuracyOrd, fdOrd],
+      "const T invdx"
+    ], ", "];
 
 FDExpressionMix2nd[accuracyOrd_?IntegerQ, strIdx_?StringQ] :=
   Module[{stencils, solution, buf, rule},
@@ -187,8 +192,27 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
    * GF3D5layout of the temporaries (finitediffx_derivsGF3D5.hxx).
    *)
 
+  (**
+   * fd_1_oN_line is the stencil of fd_1_oN as a function of the values at
+   * its points along a line, in ascending order, and of the inverse grid
+   * spacing. A kernel which shares points between stencils loads each point
+   * once and calls the line forms (calc_derivs1st_diss in
+   * finitediffx_derivsGF3D5.hxx).
+   *
+   * The two forms are written from one FDExpression, so they have the same
+   * weights. fd_1_oN does not call its line form: when it did, the device
+   * compiler gave every kernel which calls fd_1_oN other code.
+   *)
+
   Table[
     {
+      "template <typename T>",
+      "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
+      FDLineName[aOrd] <> "(" <> LineParameters[aOrd, 1] <> ") {",
+      "  return",
+      FDExpression[{OfValues -> True}, aOrd, 1, "invdx"],
+      "}",
+      "",
       "template <int DI, typename T, typename Layout>",
       "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
       "fd_1_o" <> ToString[aOrd]
@@ -279,8 +303,19 @@ Generate["CarpetXGPU", "finitediffx_derivsinline.hxx", {
   (* Finite Difference Scheme for Dissipation *)
   (********************************************)
 
+  (* diss_N_oN_line is the line form of diss_N_oN, as fd_1_oN_line is of
+     fd_1_oN, and for the same reason diss_N_oN does not call it *)
+
   Table[
     {
+      "template <typename T>",
+      "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
+      DissLineName[aOrd] <> "(" <> LineParameters[aOrd, aOrd] <> ") {",
+      "  return",
+      FDExpression[{ForDissipation -> True, OfValues -> True},
+                   aOrd, aOrd, "invdx"],
+      "}",
+      "",
       "template <int DI, typename T>",
       "CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline T",
       "diss_" <> ToString[aOrd] <>"_o" <> ToString[aOrd]

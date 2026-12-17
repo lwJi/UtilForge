@@ -6,10 +6,12 @@
 
 #include <loop_device.hxx>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
 #include "finitediffx_derivsinline.hxx"
+#include "finitediffx_dissinline.hxx"
 #include "finitediffx_gf3d5factory.hxx"
 
 namespace FiniteDiffX {
@@ -101,6 +103,761 @@ calc_derivs1st(const GridDescBaseDevice &grid,
   for (int a = 0; a < 6; ++a)
     calc_derivs1st<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
                                invDxyz, deriv_order);
+}
+
+
+// The three first derivatives on layout5 and, from the same kernel, the
+// dissipation term of the field,
+//
+//   gf_diss_ = diss_coeff * calc_diss<diss_deriv_order>(gf_),
+//
+// on layout2, on the tile interior. diss_deriv_order is the template
+// argument of calc_diss (finitediffx_dissinline.hxx), whose stencil reaches
+// diss_deriv_order / 2 + 1 points. A kernel holds one derivative order and
+// one dissipation order, and both are chosen here, on the host. It loads
+// each point of gf_ once and calls the line forms of the stencils with the
+// values: of two inlined stencils which load their own points, the device
+// compiler did not share every load. A derivative is stored when its
+// direction is done, which keeps the kernel from holding the points of
+// all three lines at once.
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<GF3D5<T>, 3> &dgf,
+                    const GF3D2layout &layout2,
+                    const T *gf_,
+                    T *gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  // The check of the ghost zones takes the stencil widths from the two
+  // orders, so they are checked first
+  if (deriv_order != 2 && deriv_order != 4 && deriv_order != 6 &&
+      deriv_order != 8)
+    CCTK_VERROR("calc_derivs1st_diss: unsupported deriv_order %d",
+                deriv_order);
+  if (diss_deriv_order != 2 && diss_deriv_order != 4 &&
+      diss_deriv_order != 6 && diss_deriv_order != 8)
+    CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                diss_deriv_order);
+
+  // The kernel reads the grid function g points away in each direction:
+  // the wider of the derivative stencil and the dissipation stencil
+  const int g = std::max(deriv_order / 2, diss_deriv_order / 2 + 1);
+  if (any(grid.nghostzones < g))
+    CCTK_VERROR("calc_derivs1st_diss: deriv_order %d with diss_deriv_order "
+                "%d needs at least %d ghost zones in each direction, and "
+                "there are (%d, %d, %d)",
+                deriv_order, diss_deriv_order, g, grid.nghostzones[0],
+                grid.nghostzones[1], grid.nghostzones[2]);
+
+  switch (deriv_order) {
+  case 2: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T s1 = diss_4_o4_line(xm2, xm1, c0, xp1, xp2, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o2_line(xm1, xp1, invDxyz[0]);
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T s2 = diss_4_o4_line(ym2, ym1, c0, yp1, yp2, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o2_line(ym1, yp1, invDxyz[1]);
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T s3 = diss_4_o4_line(zm2, zm1, c0, zp1, zp2, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o2_line(zm1, zp1, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<2>(s1, s2, s3);
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T s1 = diss_6_o6_line(xm3, xm2, xm1, c0, xp1, xp2, xp3, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o2_line(xm1, xp1, invDxyz[0]);
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T s2 = diss_6_o6_line(ym3, ym2, ym1, c0, yp1, yp2, yp3, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o2_line(ym1, yp1, invDxyz[1]);
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T s3 = diss_6_o6_line(zm3, zm2, zm1, c0, zp1, zp2, zp3, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o2_line(zm1, zp1, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<4>(s1, s2, s3);
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_8_o8_line(xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o2_line(xm1, xp1, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_8_o8_line(ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o2_line(ym1, yp1, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_8_o8_line(zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o2_line(zm1, zp1, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<6>(s1, s2, s3);
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm5 = gf_[layout2.linear(p.i - 5, p.j, p.k)];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T xp5 = gf_[layout2.linear(p.i + 5, p.j, p.k)];
+          const T s1 = diss_10_o10_line(xm5, xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, xp5, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o2_line(xm1, xp1, invDxyz[0]);
+          const T ym5 = gf_[layout2.linear(p.i, p.j - 5, p.k)];
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T yp5 = gf_[layout2.linear(p.i, p.j + 5, p.k)];
+          const T s2 = diss_10_o10_line(ym5, ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, yp5, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o2_line(ym1, yp1, invDxyz[1]);
+          const T zm5 = gf_[layout2.linear(p.i, p.j, p.k - 5)];
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T zp5 = gf_[layout2.linear(p.i, p.j, p.k + 5)];
+          const T s3 = diss_10_o10_line(zm5, zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, zp5, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o2_line(zm1, zp1, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<8>(s1, s2, s3);
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 4: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T s1 = diss_4_o4_line(xm2, xm1, c0, xp1, xp2, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o4_line(xm2, xm1, xp1, xp2, invDxyz[0]);
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T s2 = diss_4_o4_line(ym2, ym1, c0, yp1, yp2, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o4_line(ym2, ym1, yp1, yp2, invDxyz[1]);
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T s3 = diss_4_o4_line(zm2, zm1, c0, zp1, zp2, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o4_line(zm2, zm1, zp1, zp2, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<2>(s1, s2, s3);
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T s1 = diss_6_o6_line(xm3, xm2, xm1, c0, xp1, xp2, xp3, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o4_line(xm2, xm1, xp1, xp2, invDxyz[0]);
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T s2 = diss_6_o6_line(ym3, ym2, ym1, c0, yp1, yp2, yp3, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o4_line(ym2, ym1, yp1, yp2, invDxyz[1]);
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T s3 = diss_6_o6_line(zm3, zm2, zm1, c0, zp1, zp2, zp3, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o4_line(zm2, zm1, zp1, zp2, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<4>(s1, s2, s3);
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_8_o8_line(xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o4_line(xm2, xm1, xp1, xp2, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_8_o8_line(ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o4_line(ym2, ym1, yp1, yp2, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_8_o8_line(zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o4_line(zm2, zm1, zp1, zp2, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<6>(s1, s2, s3);
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm5 = gf_[layout2.linear(p.i - 5, p.j, p.k)];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T xp5 = gf_[layout2.linear(p.i + 5, p.j, p.k)];
+          const T s1 = diss_10_o10_line(xm5, xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, xp5, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o4_line(xm2, xm1, xp1, xp2, invDxyz[0]);
+          const T ym5 = gf_[layout2.linear(p.i, p.j - 5, p.k)];
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T yp5 = gf_[layout2.linear(p.i, p.j + 5, p.k)];
+          const T s2 = diss_10_o10_line(ym5, ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, yp5, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o4_line(ym2, ym1, yp1, yp2, invDxyz[1]);
+          const T zm5 = gf_[layout2.linear(p.i, p.j, p.k - 5)];
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T zp5 = gf_[layout2.linear(p.i, p.j, p.k + 5)];
+          const T s3 = diss_10_o10_line(zm5, zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, zp5, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o4_line(zm2, zm1, zp1, zp2, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<8>(s1, s2, s3);
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 6: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T s1 = diss_4_o4_line(xm2, xm1, c0, xp1, xp2, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o6_line(xm3, xm2, xm1, xp1, xp2, xp3, invDxyz[0]);
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T s2 = diss_4_o4_line(ym2, ym1, c0, yp1, yp2, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o6_line(ym3, ym2, ym1, yp1, yp2, yp3, invDxyz[1]);
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T s3 = diss_4_o4_line(zm2, zm1, c0, zp1, zp2, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o6_line(zm3, zm2, zm1, zp1, zp2, zp3, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<2>(s1, s2, s3);
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T s1 = diss_6_o6_line(xm3, xm2, xm1, c0, xp1, xp2, xp3, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o6_line(xm3, xm2, xm1, xp1, xp2, xp3, invDxyz[0]);
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T s2 = diss_6_o6_line(ym3, ym2, ym1, c0, yp1, yp2, yp3, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o6_line(ym3, ym2, ym1, yp1, yp2, yp3, invDxyz[1]);
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T s3 = diss_6_o6_line(zm3, zm2, zm1, c0, zp1, zp2, zp3, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o6_line(zm3, zm2, zm1, zp1, zp2, zp3, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<4>(s1, s2, s3);
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_8_o8_line(xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o6_line(xm3, xm2, xm1, xp1, xp2, xp3, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_8_o8_line(ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o6_line(ym3, ym2, ym1, yp1, yp2, yp3, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_8_o8_line(zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o6_line(zm3, zm2, zm1, zp1, zp2, zp3, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<6>(s1, s2, s3);
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm5 = gf_[layout2.linear(p.i - 5, p.j, p.k)];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T xp5 = gf_[layout2.linear(p.i + 5, p.j, p.k)];
+          const T s1 = diss_10_o10_line(xm5, xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, xp5, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o6_line(xm3, xm2, xm1, xp1, xp2, xp3, invDxyz[0]);
+          const T ym5 = gf_[layout2.linear(p.i, p.j - 5, p.k)];
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T yp5 = gf_[layout2.linear(p.i, p.j + 5, p.k)];
+          const T s2 = diss_10_o10_line(ym5, ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, yp5, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o6_line(ym3, ym2, ym1, yp1, yp2, yp3, invDxyz[1]);
+          const T zm5 = gf_[layout2.linear(p.i, p.j, p.k - 5)];
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T zp5 = gf_[layout2.linear(p.i, p.j, p.k + 5)];
+          const T s3 = diss_10_o10_line(zm5, zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, zp5, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o6_line(zm3, zm2, zm1, zp1, zp2, zp3, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<8>(s1, s2, s3);
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  case 8: {
+    switch (diss_deriv_order) {
+    case 2: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_4_o4_line(xm2, xm1, c0, xp1, xp2, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o8_line(xm4, xm3, xm2, xm1, xp1, xp2, xp3, xp4, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_4_o4_line(ym2, ym1, c0, yp1, yp2, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o8_line(ym4, ym3, ym2, ym1, yp1, yp2, yp3, yp4, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_4_o4_line(zm2, zm1, c0, zp1, zp2, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o8_line(zm4, zm3, zm2, zm1, zp1, zp2, zp3, zp4, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<2>(s1, s2, s3);
+        });
+      break;
+    }
+    case 4: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_6_o6_line(xm3, xm2, xm1, c0, xp1, xp2, xp3, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o8_line(xm4, xm3, xm2, xm1, xp1, xp2, xp3, xp4, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_6_o6_line(ym3, ym2, ym1, c0, yp1, yp2, yp3, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o8_line(ym4, ym3, ym2, ym1, yp1, yp2, yp3, yp4, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_6_o6_line(zm3, zm2, zm1, c0, zp1, zp2, zp3, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o8_line(zm4, zm3, zm2, zm1, zp1, zp2, zp3, zp4, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<4>(s1, s2, s3);
+        });
+      break;
+    }
+    case 6: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T s1 = diss_8_o8_line(xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o8_line(xm4, xm3, xm2, xm1, xp1, xp2, xp3, xp4, invDxyz[0]);
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T s2 = diss_8_o8_line(ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o8_line(ym4, ym3, ym2, ym1, yp1, yp2, yp3, yp4, invDxyz[1]);
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T s3 = diss_8_o8_line(zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o8_line(zm4, zm3, zm2, zm1, zp1, zp2, zp3, zp4, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<6>(s1, s2, s3);
+        });
+      break;
+    }
+    case 8: {
+      grid.loop_int_device<CI, CJ, CK>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ijk = layout2.linear(p.i, p.j, p.k);
+          const int ijk5 = layout5.linear(p.i, p.j, p.k);
+          const T c0 = gf_[ijk];
+          const T xm5 = gf_[layout2.linear(p.i - 5, p.j, p.k)];
+          const T xm4 = gf_[layout2.linear(p.i - 4, p.j, p.k)];
+          const T xm3 = gf_[layout2.linear(p.i - 3, p.j, p.k)];
+          const T xm2 = gf_[layout2.linear(p.i - 2, p.j, p.k)];
+          const T xm1 = gf_[layout2.linear(p.i - 1, p.j, p.k)];
+          const T xp1 = gf_[layout2.linear(p.i + 1, p.j, p.k)];
+          const T xp2 = gf_[layout2.linear(p.i + 2, p.j, p.k)];
+          const T xp3 = gf_[layout2.linear(p.i + 3, p.j, p.k)];
+          const T xp4 = gf_[layout2.linear(p.i + 4, p.j, p.k)];
+          const T xp5 = gf_[layout2.linear(p.i + 5, p.j, p.k)];
+          const T s1 = diss_10_o10_line(xm5, xm4, xm3, xm2, xm1, c0, xp1, xp2, xp3, xp4, xp5, invDxyz[0]);
+          dgf[0].ptr[ijk5] = fd_1_o8_line(xm4, xm3, xm2, xm1, xp1, xp2, xp3, xp4, invDxyz[0]);
+          const T ym5 = gf_[layout2.linear(p.i, p.j - 5, p.k)];
+          const T ym4 = gf_[layout2.linear(p.i, p.j - 4, p.k)];
+          const T ym3 = gf_[layout2.linear(p.i, p.j - 3, p.k)];
+          const T ym2 = gf_[layout2.linear(p.i, p.j - 2, p.k)];
+          const T ym1 = gf_[layout2.linear(p.i, p.j - 1, p.k)];
+          const T yp1 = gf_[layout2.linear(p.i, p.j + 1, p.k)];
+          const T yp2 = gf_[layout2.linear(p.i, p.j + 2, p.k)];
+          const T yp3 = gf_[layout2.linear(p.i, p.j + 3, p.k)];
+          const T yp4 = gf_[layout2.linear(p.i, p.j + 4, p.k)];
+          const T yp5 = gf_[layout2.linear(p.i, p.j + 5, p.k)];
+          const T s2 = diss_10_o10_line(ym5, ym4, ym3, ym2, ym1, c0, yp1, yp2, yp3, yp4, yp5, invDxyz[1]);
+          dgf[1].ptr[ijk5] = fd_1_o8_line(ym4, ym3, ym2, ym1, yp1, yp2, yp3, yp4, invDxyz[1]);
+          const T zm5 = gf_[layout2.linear(p.i, p.j, p.k - 5)];
+          const T zm4 = gf_[layout2.linear(p.i, p.j, p.k - 4)];
+          const T zm3 = gf_[layout2.linear(p.i, p.j, p.k - 3)];
+          const T zm2 = gf_[layout2.linear(p.i, p.j, p.k - 2)];
+          const T zm1 = gf_[layout2.linear(p.i, p.j, p.k - 1)];
+          const T zp1 = gf_[layout2.linear(p.i, p.j, p.k + 1)];
+          const T zp2 = gf_[layout2.linear(p.i, p.j, p.k + 2)];
+          const T zp3 = gf_[layout2.linear(p.i, p.j, p.k + 3)];
+          const T zp4 = gf_[layout2.linear(p.i, p.j, p.k + 4)];
+          const T zp5 = gf_[layout2.linear(p.i, p.j, p.k + 5)];
+          const T s3 = diss_10_o10_line(zm5, zm4, zm3, zm2, zm1, c0, zp1, zp2, zp3, zp4, zp5, invDxyz[2]);
+          dgf[2].ptr[ijk5] = fd_1_o8_line(zm4, zm3, zm2, zm1, zp1, zp2, zp3, zp4, invDxyz[2]);
+          gf_diss_[ijk] = diss_coeff * calc_diss_lines<8>(s1, s2, s3);
+        });
+      break;
+    }
+    default:
+      CCTK_VERROR("calc_derivs1st_diss: unsupported diss_deriv_order %d",
+                  diss_deriv_order);
+    }
+    break;
+  }
+  default:
+    CCTK_VERROR("calc_derivs1st_diss: unsupported deriv_order %d",
+                deriv_order);
+  }
+}
+
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<array<GF3D5<T>, 3>, 3> &dgf,
+                    const GF3D2layout &layout2,
+                    const array<const T *, 3> &gf_,
+                    const array<T *, 3> &gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  for (int a = 0; a < 3; ++a)
+    calc_derivs1st_diss<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
+                                    gf_diss_[a], diss_coeff, invDxyz,
+                                    deriv_order, diss_deriv_order);
+}
+
+template <int CI, int CJ, int CK, typename T>
+CCTK_ATTRIBUTE_NOINLINE void
+calc_derivs1st_diss(const GridDescBaseDevice &grid,
+                    const GF3D5layout &layout5,
+                    const array<array<GF3D5<T>, 3>, 6> &dgf,
+                    const GF3D2layout &layout2,
+                    const array<const T *, 6> &gf_,
+                    const array<T *, 6> &gf_diss_,
+                    const T diss_coeff,
+                    const array<T, 3> &invDxyz,
+                    const int deriv_order,
+                    const int diss_deriv_order) {
+  for (int a = 0; a < 6; ++a)
+    calc_derivs1st_diss<CI, CJ, CK>(grid, layout5, dgf[a], layout2, gf_[a],
+                                    gf_diss_[a], diss_coeff, invDxyz,
+                                    deriv_order, diss_deriv_order);
 }
 
 
