@@ -6,11 +6,14 @@
 #include <cctk_Arguments.h>
 #include <cctk_Parameters.h>
 
+#include <cformx.hxx>
+#include <finitediffx_blocks.hxx>
 #include <finitediffx_derivsGF3D5.hxx>
 #include <finitediffx_derivsinline.hxx>
 #include <finitediffx_dissinline.hxx>
-#include <cformx.hxx>
 #include <finitediffx_gf3d5factory.hxx>
+
+#include <mutex>
 
 namespace TestFiniteDiffX {
 using namespace Loop;
@@ -170,6 +173,109 @@ template <int ORD> void derivs_live(CCTK_ARGUMENTS) {
       });
 }
 
+// The block route, `derivs_in_blocks`: the derivatives and the dissipation
+// are the block stencils of FiniteDiffX (`finitediffx_blocks.hxx`), through
+// the two calls a thorn names, `Blocks::ask<8>` and `Blocks::loop<8>`. The
+// statements are the few lines of the two lambdas below, written by hand.
+
+// The dissipation of the block stencils of order 8 is `calc_diss<4>`, which
+// `poly_diss` has as the term of order 6. The other routes take the term of
+// order `deriv_order + 2`.
+constexpr int blocks_diss_order = 6;
+
+// The box of one call on the block route. The test has no other path, so a
+// box that lacks something stops the run. The first call says which loop the
+// build has, over the tiles of a device or over the points of a host, once in
+// a process. The driver may call for several boxes at once from several
+// threads.
+inline Blocks::box_t<8> box_of_blocks(const GridDescBaseDevice &grid) {
+  DECLARE_CCTK_PARAMETERS;
+
+  if (deriv_order != 8)
+    CCTK_VERROR("derivs_in_blocks = yes needs deriv_order = 8, and "
+                "deriv_order is %d",
+                int(deriv_order));
+
+  const Blocks::answer_t<8> blocks = Blocks::ask<8>(grid);
+  if (!blocks.box)
+    CCTK_VERROR("derivs_in_blocks = yes needs %s", blocks.needs);
+
+  static std::once_flag said;
+  std::call_once(said, [&] {
+#pragma omp critical
+    CCTK_VINFO("derivs_in_blocks = yes: the block stencils take the path %s",
+               blocks.box->path == Blocks::path_t::tiles ? "tiles" : "points");
+  });
+
+  return *blocks.box;
+}
+
+// The nine derivatives from three calls of `second` of the one field. On a
+// tile a call of `second` takes one of the two sets of planes that a block
+// shares, and the next call the other (`tile_stencils`), so three calls take
+// the first set, the second, and the first again, and each derivative is
+// stored from the call named beside it. Each call gives a mixed derivative,
+// which is what a tile takes from those planes. On a host the three calls
+// give the same values.
+//
+// It is a named function that declares the Cactus arguments itself, as
+// `derivs_live` is.
+void derivs_blocks(CCTK_ARGUMENTS, const Blocks::box_t<8> &box) {
+  DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
+
+  const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
+                                    1. / CCTK_DELTA_SPACE(1),
+                                    1. / CCTK_DELTA_SPACE(2)};
+
+  const GF3D2layout layout2(cctkGH, {0, 0, 0});
+
+  const CCTK_REAL *gf_chi = chi;
+
+  Blocks::loop<8>(
+      box, layout2, invDxyz,
+      [=] ARITH_DEVICE(const PointDesc &p, const int ijk, const bool store,
+                       Blocks::stencils_t<8> &stencils) ARITH_INLINE {
+        const auto first_set = stencils.second(gf_chi + ijk);
+        const auto second_set = stencils.second(gf_chi + ijk);
+        const auto first_set_again = stencils.second(gf_chi + ijk);
+        if (store) {
+          dxchi[ijk] = first_set.d1;
+          dxxchi[ijk] = first_set.dd11;
+          dxychi[ijk] = first_set.dd12;
+          dychi[ijk] = second_set.d2;
+          dxzchi[ijk] = second_set.dd13;
+          dyychi[ijk] = second_set.dd22;
+          dzchi[ijk] = first_set_again.d3;
+          dyzchi[ijk] = first_set_again.dd23;
+          dzzchi[ijk] = first_set_again.dd33;
+        }
+      });
+}
+
+// The dissipation from one call of `first`, in a kernel that asks for no
+// second derivative. The loop is the one without `epsdiss`, where `diss` is
+// the operator itself, as the stored route takes its term at coefficient 1.
+void diss_blocks(CCTK_ARGUMENTS, const Blocks::box_t<8> &box) {
+  DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDiss;
+
+  const array<CCTK_REAL, 3> invDxyz{1. / CCTK_DELTA_SPACE(0),
+                                    1. / CCTK_DELTA_SPACE(1),
+                                    1. / CCTK_DELTA_SPACE(2)};
+
+  const GF3D2layout layout2(cctkGH, {0, 0, 0});
+
+  const CCTK_REAL *gf_chi = chi;
+
+  Blocks::loop<8>(
+      box, layout2, invDxyz,
+      [=] ARITH_DEVICE(const PointDesc &p, const int ijk, const bool store,
+                       Blocks::stencils_t<8> &stencils) ARITH_INLINE {
+        const auto of_chi = stencils.first(gf_chi + ijk);
+        if (store)
+          chi_diss[ijk] = of_chi.diss;
+      });
+}
+
 extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_TestFiniteDiffX_CalcDerivs;
   DECLARE_CCTK_PARAMETERS;
@@ -178,7 +284,10 @@ extern "C" void TestFiniteDiffX_CalcDerivs(CCTK_ARGUMENTS) {
     if (cctk_nghostzones[d] < deriv_order / 2)
       CCTK_VERROR("Need at least %d ghost zones", deriv_order / 2);
 
-  if (calc_derivs_live) {
+  if (derivs_in_blocks) {
+    const GridDescBaseDevice grid(cctkGH);
+    derivs_blocks(CCTK_PASS_CTOC, box_of_blocks(grid));
+  } else if (calc_derivs_live) {
     // The order is chosen here, on the host, once per call
     switch (deriv_order) {
     case 2:
@@ -306,7 +415,9 @@ extern "C" void TestFiniteDiffX_CalcDiss(CCTK_ARGUMENTS) {
     }
   };
 
-  if (calc_derivs_live) {
+  if (derivs_in_blocks) {
+    diss_blocks(CCTK_PASS_CTOC, box_of_blocks(grid));
+  } else if (calc_derivs_live) {
     // A kernel of its own
     calcdiss(chi, chi_diss);
   } else {
@@ -364,8 +475,9 @@ extern "C" void TestFiniteDiffX_CalcError(CCTK_ARGUMENTS) {
         dyzchi_error(p.I) = dyzchi(p.I) - ddchi[4];
         dzzchi_error(p.I) = dzzchi(p.I) - ddchi[5];
 
-        // errors in diss
-        const int diss_order = deriv_order + 2;
+        // errors in diss, against the term of the order that the route took
+        const int diss_order =
+            derivs_in_blocks ? blocks_diss_order : deriv_order + 2;
         const CCTK_REAL diss =
             Power(-1, diss_order / 2 - 1) / Power(2, diss_order) *
             poly_diss(kxx, kxy, kxz, kyy, kyz, kzz, x0, y0, z0, diss_order, dx);

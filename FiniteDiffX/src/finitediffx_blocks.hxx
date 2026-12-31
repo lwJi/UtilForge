@@ -73,6 +73,10 @@
 // same weights; these are a second statement of them, with no division and
 // with the sums of opposite samples shared between the second derivative and
 // the dissipation. The last digits of the two differ.
+//
+// The test `derivs-blocks-8th` of TestFiniteDiffX holds them to the analytic
+// derivatives and dissipation of a trigonometric polynomial. The testsuite
+// runs on a host, where the test takes `point_stencils`.
 
 #ifndef FINITEDIFFX_BLOCKS_HXX
 #define FINITEDIFFX_BLOCKS_HXX

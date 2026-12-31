@@ -17,6 +17,10 @@ BOOLEAN calc_derivs_live "Calculate FD derivatives on the fly instead of storing
 {
 } no
 
+BOOLEAN derivs_in_blocks "Take the derivatives and the dissipation from the block stencils of FiniteDiffX, which are for deriv_order = 8 with the dissipation of calc_diss<4>; tried before calc_derivs_live"
+{
+} no
+
 CCTK_REAL kxx "par for polynomial"
 {
   *:* :: ""
