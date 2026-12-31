@@ -8,3 +8,11 @@ Licence      : MIT
 
 Provide finite-difference stencils, dissipation operators, derivative loops
 over GF3D5 temporaries, and GF3D5Factory for CarpetX.
+
+finitediffx_blocks.hxx has the block stencils: a kernel takes the derivatives
+of order 8 and the dissipation of a field where its statements read them and
+stores none of them, and on an optimised CUDA build the threads of a block
+take the mixed second derivatives together. A thorn names the header with
+USES INCLUDE HEADER and calls Blocks::ask<8> and Blocks::loop<8>; the head of
+the header says what the statements it hands to the loop find and must hold
+to.
