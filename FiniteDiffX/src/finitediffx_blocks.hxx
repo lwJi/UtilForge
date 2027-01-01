@@ -16,6 +16,10 @@
 // only `ask` can make the box that `loop` takes. Both are declared on every
 // build, so a thorn writes no `#if`: a build that has no loop gives no box.
 //
+// `Blocks::deriv_order` and `Blocks::diss_deriv_order` are the two orders of
+// the stencils, 8 and the 4 of `calc_diss<4>`, for a thorn that holds its own
+// parameters to them.
+//
 // `statements` is the body of a kernel at one point, as a device lambda, and
 // its four parameters are the contract between this file and that body.
 // A body is written by hand or generated: Generato's backend
@@ -347,12 +351,24 @@ constexpr int min_side = 16;
 
 #endif // #ifdef FINITEDIFFX_BLOCKS_IN_TILES
 
+// The two orders of the stencils above, for a thorn to hold its parameters
+// to: the derivatives are of order `deriv_order`, and the dissipation is
+// `calc_diss<diss_deriv_order>` of `finitediffx_dissinline.hxx`, the
+// Kreiss-Oliger operator of order `diss_deriv_order + 1`, whose analytic term
+// is of order `diss_deriv_order + 2`. They name what `d1_on_line` and
+// `on_line` are written for and change nothing in them.
+constexpr int deriv_order = 8;
+constexpr int diss_deriv_order = 4;
+
 // The one place that says which order exists, and which stencils a build
 // hands the statements at that order. `stencils_t`, `box_t`, `ask` and `loop`
 // go through it, so another order does not compile.
 template <int ORD> struct order {
-  static_assert(ORD == 8, "FiniteDiffX's block stencils are for order 8, "
-                          "with the dissipation that calc_diss<4> takes");
+  static_assert(deriv_order == 8 && diss_deriv_order == 4,
+                "the text below names both orders");
+  static_assert(ORD == deriv_order,
+                "FiniteDiffX's block stencils are for order 8, "
+                "with the dissipation that calc_diss<4> takes");
 #ifdef FINITEDIFFX_BLOCKS_IN_TILES
   using stencils_t = tile_stencils;
 #else

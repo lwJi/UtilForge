@@ -179,9 +179,10 @@ template <int ORD> void derivs_live(CCTK_ARGUMENTS) {
 // statements are the few lines of the two lambdas below, written by hand.
 
 // The dissipation of the block stencils of order 8 is `calc_diss<4>`, which
-// `poly_diss` has as the term of order 6. The other routes take the term of
-// order `deriv_order + 2`.
-constexpr int blocks_diss_order = 6;
+// `poly_diss` has as the term of order 6: the header names the 4, and the
+// term is two orders above it. The other routes take the term of order
+// `deriv_order + 2`.
+constexpr int blocks_diss_order = Blocks::diss_deriv_order + 2;
 
 // The box of one call on the block route. The test has no other path, so a
 // box that lacks something stops the run. The first call says which loop the
@@ -191,10 +192,12 @@ constexpr int blocks_diss_order = 6;
 inline Blocks::box_t<8> box_of_blocks(const GridDescBaseDevice &grid) {
   DECLARE_CCTK_PARAMETERS;
 
-  if (deriv_order != 8)
-    CCTK_VERROR("derivs_in_blocks = yes needs deriv_order = 8, and "
+  // `deriv_order` is the parameter, and `Blocks::deriv_order` the order of
+  // the block stencils
+  if (deriv_order != Blocks::deriv_order)
+    CCTK_VERROR("derivs_in_blocks = yes needs deriv_order = %d, and "
                 "deriv_order is %d",
-                int(deriv_order));
+                Blocks::deriv_order, int(deriv_order));
 
   const Blocks::answer_t<8> blocks = Blocks::ask<8>(grid);
   if (!blocks.box)
