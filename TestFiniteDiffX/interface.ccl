@@ -18,6 +18,11 @@ USES INCLUDE HEADER: cformx.hxx
 
 CCTK_REAL chi TYPE=gf CENTERING={VVV} "Test grid function"
 
+CCTK_REAL chi_scaled TYPE=gf CENTERING={VVV}
+{
+  chi_twice chi_minus
+} "Test grid function times 2 and times -1, which the block route takes its second and third stencils from"
+
 CCTK_REAL dchi TYPE=gf CENTERING={VVV} TAGS='checkpoint="no"'
 {
   dxchi dychi dzchi

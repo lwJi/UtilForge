@@ -124,7 +124,12 @@ extern "C" void TestFiniteDiffX_Set(CCTK_ARGUMENTS) {
         const auto x0 = p.x + 0.1;
         const auto y0 = p.y + 0.1;
         const auto z0 = p.z + 0.1;
-        chi(p.I) = poly(kxx, kxy, kxz, kyy, kyz, kzz, x0, y0, z0);
+        const CCTK_REAL value = poly(kxx, kxy, kxz, kyy, kyz, kzz, x0, y0, z0);
+        chi(p.I) = value;
+        // The same field at two other scales, for the block route
+        // (`derivs_blocks`). Both products are exact.
+        chi_twice(p.I) = 2 * value;
+        chi_minus(p.I) = -value;
       });
 }
 
@@ -213,13 +218,20 @@ inline Blocks::box_t<8> box_of_blocks(const GridDescBaseDevice &grid) {
   return *blocks.box;
 }
 
-// The nine derivatives from three calls of `second` of the one field. On a
-// tile a call of `second` takes one of the two sets of planes that a block
-// shares, and the next call the other (`tile_stencils`), so three calls take
-// the first set, the second, and the first again, and each derivative is
-// stored from the call named beside it. Each call gives a mixed derivative,
-// which is what a tile takes from those planes. On a host the three calls
-// give the same values.
+// The nine derivatives from three calls of `second`. On a tile a call of
+// `second` takes one of the two sets of planes that a block shares, and the
+// next call the other (`tile_stencils`), so three calls take the first set,
+// the second, and the first again, and each derivative is stored from the
+// call named beside it. Each call gives a mixed derivative, which is what a
+// tile takes from those planes.
+//
+// The three calls are of three fields, the test field at the scales 1, 2 and
+// -1, and a store takes the scale out again. A thread that read planes which
+// another call had filled, the other set or this set before its own call had
+// filled it, would so store a mixed derivative at the wrong scale, where
+// three calls of the one field would store the right value. The products by
+// 2, by 0.5 and by -1 are exact, so the derivatives are those of the one
+// field to the last digit, and the reference data is what it was.
 //
 // It is a named function that declares the Cactus arguments itself, as
 // `derivs_live` is.
@@ -233,24 +245,26 @@ void derivs_blocks(CCTK_ARGUMENTS, const Blocks::box_t<8> &box) {
   const GF3D2layout layout2(cctkGH, {0, 0, 0});
 
   const CCTK_REAL *gf_chi = chi;
+  const CCTK_REAL *gf_chi_twice = chi_twice;
+  const CCTK_REAL *gf_chi_minus = chi_minus;
 
   Blocks::loop<8>(
       box, layout2, invDxyz,
       [=] ARITH_DEVICE(const PointDesc &p, const int ijk, const bool store,
                        Blocks::stencils_t<8> &stencils) ARITH_INLINE {
         const auto first_set = stencils.second(gf_chi + ijk);
-        const auto second_set = stencils.second(gf_chi + ijk);
-        const auto first_set_again = stencils.second(gf_chi + ijk);
+        const auto second_set = stencils.second(gf_chi_twice + ijk);
+        const auto first_set_again = stencils.second(gf_chi_minus + ijk);
         if (store) {
           dxchi[ijk] = first_set.d1;
           dxxchi[ijk] = first_set.dd11;
           dxychi[ijk] = first_set.dd12;
-          dychi[ijk] = second_set.d2;
-          dxzchi[ijk] = second_set.dd13;
-          dyychi[ijk] = second_set.dd22;
-          dzchi[ijk] = first_set_again.d3;
-          dyzchi[ijk] = first_set_again.dd23;
-          dzzchi[ijk] = first_set_again.dd33;
+          dychi[ijk] = 0.5 * second_set.d2;
+          dxzchi[ijk] = 0.5 * second_set.dd13;
+          dyychi[ijk] = 0.5 * second_set.dd22;
+          dzchi[ijk] = -first_set_again.d3;
+          dyzchi[ijk] = -first_set_again.dd23;
+          dzzchi[ijk] = -first_set_again.dd33;
         }
       });
 }
