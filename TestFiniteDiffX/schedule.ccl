@@ -1,6 +1,7 @@
 # Schedule definitions for thorn TestFiniteDiffX
 
 STORAGE: chi
+STORAGE: chi_scaled
 STORAGE: dchi
 STORAGE: ddchi
 STORAGE: chi_diss
@@ -18,20 +19,22 @@ SCHEDULE TestFiniteDiffX_Set AT initial
 {
   LANG: C
   WRITES: chi(interior)
-  SYNC: chi
+  WRITES: chi_scaled(interior)
+  SYNC: chi chi_scaled
 } "Set up test data"
 
 SCHEDULE TestFiniteDiffX_Sync AT postregrid
 {
   LANG: C
   OPTIONS: global
-  SYNC: chi
+  SYNC: chi chi_scaled
 } "Synchronize"
 
 SCHEDULE TestFiniteDiffX_CalcDerivs AT poststep
 {
   LANG: C
   READS: chi(everywhere)
+  READS: chi_scaled(everywhere)
   WRITES: dchi(interior)
   WRITES: ddchi(interior)
   SYNC: dchi ddchi
